@@ -11,6 +11,7 @@ export const els = {
   toastContainer: $("toast-container"),
   tabBar: $("tabBar"),
   backendBanner: $("backendBanner"),
+  backendBannerText: $("backendBannerText"),
   btnBackendStart: $("btnBackendStart"),
 
   // --- Connection (app bar + popover) --------------------------------------

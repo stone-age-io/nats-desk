@@ -139,6 +139,8 @@ const appState = {
   autostartSupported: false,
   // The context to connect to when a window opens, "" for none
   autoConnect: "",
+  // The context last connected through, "" if that was a typed URL
+  lastContext: "",
 };
 
 // Native popover support - Chrome 114+, Safari 17+, Firefox 125+.
@@ -176,21 +178,39 @@ function setupDropReporting() {
  * Say when the backend has gone. Without this the window looks perfectly
  * normal until something is clicked.
  *
+ * Two cases, with different ways out. A backend that has stopped is started
+ * the way the offline page does it, and this window notices when it is up. A
+ * session that is no longer accepted needs a fresh window, which carries the
+ * token; the browser shares the new cookie, so this window recovers as well.
+ *
  * A backend that comes back may be a new process, which has forgotten the
- * monitoring URLs, so they are put back the way they are at load.
+ * monitoring URLs and the NATS connection, so they are put back.
  */
 function setupBackendBanner() {
+  let sessionExpired = false;
+
   nats.setBackendHandlers({
-    onLost: () => { els.backendBanner.hidden = false; },
-    onBack: () => {
+    onLost: (expired) => {
+      sessionExpired = expired;
+      els.backendBannerText.textContent = expired
+        ? "This window's session has expired."
+        : "nats-desk is not responding. It may have stopped.";
+      els.btnBackendStart.textContent = expired ? "Open a fresh window" : "Start nats-desk";
+      els.backendBanner.hidden = false;
+    },
+    onBack: (dropped) => {
+      // Whatever this page loaded without a session failed, so start over.
+      if (sessionExpired) {
+        window.location.reload();
+        return;
+      }
       els.backendBanner.hidden = true;
       restoreMonitorHttp().then(loadMonitor);
+      if (dropped) takeUpConnection(appState.lastContext);
     },
   });
-  // The same way the offline page starts it. The window stays where it is and
-  // the push channel's own retry notices when the port is up.
   els.btnBackendStart.addEventListener("click", () => {
-    window.location.href = "natsdesk://start";
+    window.location.href = sessionExpired ? "natsdesk://open" : "natsdesk://start";
   });
 }
 
@@ -210,6 +230,12 @@ function initializeApp() {
   setupHeaderEditor();
   setupFallbackPopover(els.btnConnStatus, els.connPopover, handleConnPopoverOpen);
   setupFallbackPopover(els.btnSettings, els.settingsPopover);
+  // The pill itself is clicked, so that the shortcut toggles exactly as it does.
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k") return;
+    e.preventDefault();
+    if (!document.querySelector("dialog[open]")) els.btnConnStatus.click();
+  });
   setupSettings();
   registerServiceWorker();
   initPaneSplitters();
@@ -222,7 +248,7 @@ function initializeApp() {
   const params = new URLSearchParams(window.location.search);
   Promise.all([refreshContextUi(), loadDesktopSettings()]).then(() => {
     // A link that names a server is a request for that server.
-    if (!params.has("url") && !params.has("connect")) connectOnOpen();
+    if (!params.has("url") && !params.has("connect")) takeUpConnection(appState.autoConnect);
   });
 
   nats.setMonitorHandlers({
@@ -254,11 +280,17 @@ function initializeApp() {
  * [data-tab-panel] section is all a new section needs.
  */
 function setupTabNavigation() {
+  // Only a tab that still exists; an unknown name would hide every panel.
+  // What the tab shows is loaded once there is a connection.
+  const last = storage.getLastTab();
+  if ([...els.tabBar.querySelectorAll(".tab")].some((b) => b.dataset.tab === last)) ui.switchTab(last);
+
   els.tabBar.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab");
     if (!btn) return;
     const name = btn.dataset.tab;
     ui.switchTab(name);
+    storage.setLastTab(name);
 
     // Monitoring works with no NATS connection at all: $SYS and :8222 are
     // their own connections. So it reloads before the guard, not after it.
@@ -657,6 +689,7 @@ const handleNatsStats = (stats) => ui.setRtt(stats.rtt);
 async function showConnected(url, state = "connected") {
   appState.connectedUrl = url;
   appState.connectedAs = formIdentity(url);
+  appState.lastContext = appState.connectedAs.kind === "context" ? appState.connectedAs.name : "";
   ui.setConnectionState(state, url);
   ui.setConnIdentity(
     appState.connectedAs.kind === "manual" ? "" : appState.connectedAs.name,
@@ -679,11 +712,12 @@ async function showConnected(url, state = "connected") {
 }
 
 /**
- * What a window does about a connection when it opens. One that is already
- * live is taken up as it is: connecting again would cut off the window that
- * made it. Otherwise the auto-connect context, if there is one.
+ * What a window does about a connection when it opens, and when the backend
+ * comes back without the one it had. One that is already live is taken up as
+ * it is: connecting again would cut off the window that made it. Otherwise it
+ * connects to the named context, or to nothing for "".
  */
-async function connectOnOpen() {
+async function takeUpConnection(name) {
   let live;
   try {
     live = await nats.attachToNats(handleNatsStatus, handleNatsStats);
@@ -702,10 +736,9 @@ async function connectOnOpen() {
     return;
   }
 
-  const name = appState.autoConnect;
   if (!name) return;
   if (!appState.contexts.some((c) => c.name === name)) {
-    ui.showToast(`Auto-connect: there is no context '${name}'. Choose another in settings.`, "error");
+    ui.showToast(`Could not connect: there is no context '${name}'`, "error");
     return;
   }
   await switchConnection(`context:${name}`);

@@ -73,7 +73,9 @@ async function call(method, path, body) {
   }
 
   if (res.status === 401) {
-    throw new Error("Session expired. Relaunch nats-desk to reconnect.");
+    const err = new Error("Session expired. Relaunch nats-desk to reconnect.");
+    err.status = 401;
+    throw err;
   }
 
   const text = await res.text();
@@ -140,8 +142,10 @@ export function setMonitorHandlers({ onServers, onEvent, onStatus }) {
 }
 
 /**
- * Called when the backend stops answering, and when it is back. A socket that
- * drops and reopens at the first attempt reports only that it is back.
+ * onLost(expired): the backend stopped answering, or it answers but no longer
+ * accepts this window's session. onBack(dropped): it is back, and `dropped`
+ * says the NATS connection we had is gone. A socket that drops and reopens at
+ * the first attempt reports only onBack.
  */
 export function setBackendHandlers({ onLost, onBack }) {
   backendHandlers = { onLost, onBack };
@@ -186,7 +190,7 @@ function connectWs() {
         openPushChannel();
         return;
       }
-      if (backendHandlers.onLost) backendHandlers.onLost();
+      reportLost();
       clearTimeout(retryTimer);
       retryTimer = setTimeout(openPushChannel, WS_RETRY_MS);
     };
@@ -203,6 +207,17 @@ function connectWs() {
   return wsReady;
 }
 
+/** A refused socket does not say why, so ask over HTTP, which does. */
+async function reportLost() {
+  let expired = false;
+  try {
+    await get("/api/status");
+  } catch (err) {
+    expired = err.status === 401;
+  }
+  if (channelLost && backendHandlers.onLost) backendHandlers.onLost(expired);
+}
+
 /**
  * The channel is open again after a drop. Status changes pushed in between
  * were missed, and a backend that restarted has no NATS connection at all, so
@@ -210,18 +225,20 @@ function connectWs() {
  */
 async function channelBack() {
   channelLost = false;
+  let dropped = false;
   if (connected) {
     try {
       const status = await get("/api/status");
       if (!status.connected) {
         connected = false;
+        dropped = true;
         if (statusHandler) statusHandler("disconnected", null);
       }
     } catch {
       // Gone again already; the socket's own close handler deals with it.
     }
   }
-  if (backendHandlers.onBack) backendHandlers.onBack();
+  if (backendHandlers.onBack) backendHandlers.onBack(dropped);
 }
 
 /**

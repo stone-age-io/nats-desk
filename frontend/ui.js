@@ -1243,12 +1243,18 @@ let pillUrl = null;
 // takes "double" and "rounded", which are table border styles.
 const PILL_COLORS = new Set(["blue", "cyan", "green", "magenta", "red", "yellow"]);
 
+// The tray icon and a second launch find this window by its title, so the end
+// of it must stay as it is in index.html. See internal/browse/focus.go.
+const APP_TITLE = document.title;
+
 function renderConnLabel() {
-  els.statusHost.textContent = connName || (pillUrl ? shortHost(pillUrl) : "");
+  const label = connName || (pillUrl ? shortHost(pillUrl) : "");
+  els.statusHost.textContent = label;
+  document.title = label ? `${label} - ${APP_TITLE}` : APP_TITLE;
   // The pill shows one of the two and may ellipse it, so the tooltip carries
   // both in full.
   const detail = [connName, pillUrl].filter(Boolean).join(" — ");
-  els.btnConnStatus.title = detail || "Connections";
+  els.btnConnStatus.title = `${detail || "Connections"} (Ctrl+K)`;
 }
 
 /**

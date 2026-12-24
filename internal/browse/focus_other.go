@@ -2,4 +2,4 @@
 
 package browse
 
-func focus(string) bool { return false }
+func focus(func(string) bool) bool { return false }

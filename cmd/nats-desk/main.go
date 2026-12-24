@@ -132,6 +132,12 @@ func run() (err error) {
 		// the user's intent - a focused window - and get out of its way.
 		// This is the whole single-instance mechanism.
 		if errors.Is(err, server.ErrAddrInUse) {
+			// natsdesk://open asks for a fresh window, because the one that is
+			// open has lost its session. Any other launch wants the open one.
+			if !*noBrowser && !*tab && action != scheme.ActionOpen && browse.Focus() {
+				log.Info("another copy is already running, brought its window to the front", "port", *port)
+				return nil
+			}
 			return openRunningInstance(*port, tokenPath, *noBrowser, *tab, log)
 		}
 		return err

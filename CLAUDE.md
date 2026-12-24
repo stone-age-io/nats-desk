@@ -266,8 +266,22 @@ the old ones running, using up the 200 messages per window cap.
 connection and the `:8222` URLs stay, because their credentials may have been
 typed and are stored nowhere.
 
+**The window title is how the backend finds the window.** It is the
+connection's name and then the title in `index.html`, "prod - NATS Client",
+and `browse.Focus` looks for that ending. The tray click and a second launch
+both use it to bring back the open window. `natsdesk://open` does not: it is
+the way out for a window whose session has expired, so it must open a fresh
+one. An ordinary browser tab never matches, because the browser puts its own
+name after ours.
+
+**The banner has two cases.** A refused socket gives no reason, so the page
+asks `/api/status`: a 401 means the backend is up and has forgotten this
+session, and Start would do nothing. That case offers `natsdesk://open`
+instead. The fresh window's cookie is shared, so the old window gets back in
+at its next retry and reloads.
+
 **A window that opens takes up the connection that is already there.** It used
-to start as "Disconnected" whatever the backend was doing. `connectOnOpen`
+to start as "Disconnected" whatever the backend was doing. `takeUpConnection`
 asks `/api/status`, which carries the URL and context the connection was made
 with, and only connects by itself when there is none, because a second connect
 would cut off the window that made the first. A page also drops its own
@@ -277,7 +291,8 @@ subscriptions on `pagehide`, or every reload would leave a copy running.
 at prod must not mean the next window opens on prod. Only the name is stored,
 in `settings.json`; a typed URL cannot be chosen, because its credentials
 would have to be stored somewhere. It acts when a window opens and at no other
-time, so it never undoes a Disconnect.
+time, so it never undoes a Disconnect. A backend that restarts under an open
+window is a separate case: the page goes back to the context it was using.
 
 **The tray icon is Windows only and written out by hand.** It exists because a
 background process with nothing on screen could be stopped only from Task

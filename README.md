@@ -62,7 +62,7 @@ nats-desk --idle-timeout 5m  # exit 5 minutes after the last tab closes
 ```
 
 Running it twice does not start a second copy — the second invocation notices
-the first and just opens a browser at it.
+the first and brings its window to the front (on Windows), or opens one.
 
 By default the process keeps running after you close its window, so the next
 one opens instantly. On Windows it has a tray icon while it runs: click it to

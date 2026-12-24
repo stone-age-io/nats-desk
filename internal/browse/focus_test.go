@@ -17,3 +17,18 @@ func TestAppTitleMatchesThePage(t *testing.T) {
 		t.Fatalf("frontend/index.html is not titled %q", appTitle)
 	}
 }
+
+func TestIsAppTitle(t *testing.T) {
+	for title, want := range map[string]bool{
+		"NATS Client":                        true,
+		"prod - NATS Client":                 true,
+		"NATS Client - Google Chrome":        false,
+		"prod - NATS Client - Google Chrome": false,
+		"nats-desk is not running":           false,
+		"":                                   false,
+	} {
+		if got := isAppTitle(title); got != want {
+			t.Errorf("isAppTitle(%q) = %v, want %v", title, got, want)
+		}
+	}
+}

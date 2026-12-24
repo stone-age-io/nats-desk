@@ -21,6 +21,7 @@ const KEYS = {
   PANE_SIZES: "nats_pane_sizes",
   MONITOR_HTTP: "nats_monitor_http",
   MONITOR_VIEW: "nats_monitor_view",
+  LAST_TAB: "nats_last_tab",
 };
 
 // ============================================================================
@@ -264,6 +265,15 @@ export function setMonitorView(view) {
   } catch {
     // Remembering the view is a nicety; the page works without it.
   }
+}
+
+/** The top-level tab that was open last. */
+export function getLastTab() {
+  return localStorage.getItem(KEYS.LAST_TAB) || "";
+}
+
+export function setLastTab(name) {
+  localStorage.setItem(KEYS.LAST_TAB, name);
 }
 
 export function getLogNewestFirst() {
