@@ -20,7 +20,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json"/>
-  <script type="module" crossorigin src="/assets/index-GA-nR8L3.js"></script>
+  <script type="module" crossorigin src="/assets/index-SMuIm6M0.js"></script>
   <link rel="stylesheet" crossorigin href="/assets/index-D9OBvV9n.css">
 </head>
 <body data-conn="disconnected">
@@ -106,15 +106,24 @@
         <span class="muted-xs block-hint">
           Stops the local process about 30 seconds after the last nats-desk
           window or tab is closed. Off, it keeps running in the background so the next
-          window opens straight away.
+          window opens straight away, but disconnects from NATS until then.
         </span>
       </span>
     </label>
 
     <div class="field-group">
+      <label for="setAutoConnect">When nats-desk opens, connect to</label>
+      <select id="setAutoConnect"></select>
+    </div>
+
+    <div class="field-group">
       <label>Paths</label>
       <div class="path-row"><span>Program</span><code id="setExe">-</code></div>
       <div class="path-row" id="setLogRow" hidden><span>Log</span><code id="setLog">-</code></div>
+    </div>
+
+    <div class="field-group">
+      <button id="btnQuit" type="button">Quit nats-desk</button>
     </div>
   </div>
 

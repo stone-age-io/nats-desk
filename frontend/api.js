@@ -327,6 +327,22 @@ export async function connectToNats(url, authOptions, onStatusChange, onStats) {
   return res;
 }
 
+/**
+ * Take up the connection the backend already has, if it has one: this window
+ * was reloaded, or another window made it. Returns what the connection is, or
+ * null when there is none.
+ */
+export async function attachToNats(onStatusChange, onStats) {
+  await connectWs();
+  const status = await get("/api/status");
+  if (!status.connected) return null;
+  statusHandler = onStatusChange;
+  statsHandler = onStats;
+  connected = true;
+  serverInfo = status.info || null;
+  return status;
+}
+
 export async function disconnect() {
   subHandlers.clear();
   kvWatchHandler = null;
@@ -399,6 +415,16 @@ export async function unsubscribe(id) {
   subHandlers.delete(id);
   return await del(`/api/sub/${id}`);
 }
+
+// The connection outlives this page, and so would its subscriptions, which the
+// next page makes again. A page kept for the back button is left alone, because
+// it can still come back.
+window.addEventListener("pagehide", (e) => {
+  if (e.persisted) return;
+  for (const id of subHandlers.keys()) {
+    fetch(`/api/sub/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+  }
+});
 
 /** Publish. A non-empty `reply` sets the message's reply subject. */
 export async function publish(subject, payload, headersJson, reply = "") {
@@ -807,4 +833,13 @@ export async function setAutostart(enabled) {
 
 export async function setQuitOnClose(enabled) {
   return put("/api/desktop/quit-on-close", { enabled });
+}
+
+/** The context a window connects to when it opens; "" for none. */
+export async function setAutoConnect(context) {
+  return put("/api/desktop/auto-connect", { context });
+}
+
+export async function quitBackend() {
+  return post("/api/desktop/quit");
 }

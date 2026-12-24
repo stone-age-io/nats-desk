@@ -59,12 +59,22 @@ type Server struct {
 	srv *http.Server
 	ln  net.Listener
 
-	mu        sync.Mutex
-	clients   int
-	idleTimer *time.Timer
-	idleOnce  sync.Once
-	idle      chan struct{}
+	// OnAway is called when no window has been open for AwayGrace. Set it
+	// before Serve.
+	OnAway func()
+
+	mu       sync.Mutex
+	clients  int
+	stopIdle func() // cancels the countdown to quitting, nil when there is none
+	stopAway func() // the same for OnAway
+	idleOnce sync.Once
+	idle     chan struct{}
 }
+
+// AwayGrace is how long after the last window goes we believe it. All we can
+// see is the push channel dropping, which a reload does, and so does a machine
+// waking from sleep. This is the time an open window has to reconnect.
+const AwayGrace = 30 * time.Second
 
 // idleTick is the longest single step of the idle countdown. See countDown.
 const idleTick = time.Second
@@ -180,9 +190,8 @@ func (s *Server) SetIdleTimeout(d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.opts.IdleTimeout = d
-	if d <= 0 && s.idleTimer != nil {
-		s.idleTimer.Stop()
-		s.idleTimer = nil
+	if d <= 0 {
+		cancel(&s.stopIdle)
 	}
 }
 
@@ -196,10 +205,8 @@ func (s *Server) ClientConnected() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clients++
-	if s.idleTimer != nil {
-		s.idleTimer.Stop()
-		s.idleTimer = nil
-	}
+	cancel(&s.stopIdle)
+	cancel(&s.stopAway)
 }
 
 func (s *Server) ClientDisconnected() {
@@ -208,32 +215,64 @@ func (s *Server) ClientDisconnected() {
 	if s.clients > 0 {
 		s.clients--
 	}
-	if s.clients > 0 || s.opts.IdleTimeout <= 0 {
+	if s.clients > 0 {
 		return
 	}
-	s.log.Info("last window gone, quitting unless one comes back", "in", s.opts.IdleTimeout)
-	s.countDown(s.opts.IdleTimeout)
+	if s.OnAway != nil {
+		s.stopAway = countDown(AwayGrace, s.away)
+	}
+	if s.opts.IdleTimeout > 0 {
+		s.log.Info("last window gone, quitting unless one comes back", "in", s.opts.IdleTimeout)
+		s.stopIdle = countDown(s.opts.IdleTimeout, s.goIdle)
+	}
 }
 
-// countDown goes idle once left has passed with no clients. The caller holds
-// s.mu.
+func (s *Server) goIdle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.clients == 0 && s.opts.IdleTimeout > 0 {
+		s.idleOnce.Do(func() { close(s.idle) })
+	}
+}
+
+// away holds the lock across OnAway, so a window that opens at that moment is
+// counted only once OnAway has finished.
+func (s *Server) away() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.clients == 0 {
+		s.OnAway()
+	}
+}
+
+// countDown calls done once d has passed, unless the returned function is
+// called first.
 //
 // It counts in short steps rather than setting one timer, because of sleep. A
 // timer that comes due while the machine is asleep fires the moment it wakes,
 // before the page has had a chance to reopen the socket that sleep broke.
 // Counting in steps, a sleep of any length costs one step.
-func (s *Server) countDown(left time.Duration) {
-	step := min(left, idleTick)
-	s.idleTimer = time.AfterFunc(step, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.clients > 0 || s.opts.IdleTimeout <= 0 {
-			return
+func countDown(d time.Duration, done func()) (stop func()) {
+	quit := make(chan struct{})
+	go func() {
+		for d > 0 {
+			step := min(d, idleTick)
+			select {
+			case <-quit:
+				return
+			case <-time.After(step):
+				d -= step
+			}
 		}
-		if left > step {
-			s.countDown(left - step)
-			return
-		}
-		s.idleOnce.Do(func() { close(s.idle) })
-	})
+		done()
+	}()
+	return func() { close(quit) }
+}
+
+// cancel stops a countdown if there is one, and forgets it.
+func cancel(stop *func()) {
+	if *stop != nil {
+		(*stop)()
+		*stop = nil
+	}
 }

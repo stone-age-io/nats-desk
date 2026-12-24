@@ -108,6 +108,7 @@ func (a *API) connectContext(w http.ResponseWriter, name string) {
 		fail(w, err)
 		return
 	}
+	a.setLive(url, name)
 	info, _ := a.mgr.ServerInfo()
 	writeJSON(w, http.StatusOK, map[string]any{"connected": true, "url": url, "info": info})
 }

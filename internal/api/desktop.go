@@ -15,12 +15,15 @@ import (
 // on the network, which is why nothing here goes near the connection manager.
 //
 // Autostart is stored by the operating system, so it is read back from there;
-// quit-on-close has nowhere like that and lives in package settings.
+// quit-on-close and auto-connect have nowhere like that and live in package
+// settings.
 
 func (a *API) registerDesktop(route func(string, http.HandlerFunc)) {
 	route("GET /api/desktop", a.desktopStatus)
 	route("PUT /api/desktop/autostart", a.setAutostart)
 	route("PUT /api/desktop/quit-on-close", a.setQuitOnClose)
+	route("PUT /api/desktop/auto-connect", a.setAutoConnect)
+	route("POST /api/desktop/quit", a.quit)
 }
 
 func (a *API) desktopStatus(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +46,7 @@ func (a *API) desktopStatus(w http.ResponseWriter, r *http.Request) {
 		"autostart":          enabled,
 		"autostartError":     errText(err),
 		"quitOnClose":        prefs.QuitOnClose,
+		"autoConnect":        prefs.AutoConnect,
 		// Empty when the log is going to a terminal, which is the case where
 		// the user can already see it.
 		"logPath": applog.Path(),
@@ -92,6 +96,35 @@ func (a *API) setQuitOnClose(w http.ResponseWriter, r *http.Request) {
 
 	a.log.Info("quit on close changed", "enabled", req.Enabled)
 	writeJSON(w, http.StatusOK, map[string]any{"quitOnClose": req.Enabled})
+}
+
+// setAutoConnect stores the name without checking that the context exists. The
+// page picks from the real list, and a context can be deleted afterwards
+// anyway, so the time to find out is when a window tries to use it.
+func (a *API) setAutoConnect(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Context string `json:"context"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := settings.Update(settings.Path(), func(s *settings.Settings) {
+		s.AutoConnect = req.Context
+	}); err != nil {
+		fail(w, err)
+		return
+	}
+	a.log.Info("auto-connect changed", "context", req.Context)
+	writeJSON(w, http.StatusOK, map[string]any{"autoConnect": req.Context})
+}
+
+// quit answers before it asks, and shutdown waits for requests in flight, so
+// the page hears that it worked.
+func (a *API) quit(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"quitting": true})
+	if a.OnQuit != nil {
+		a.OnQuit()
+	}
 }
 
 func errText(err error) string {

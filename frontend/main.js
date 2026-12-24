@@ -137,6 +137,8 @@ const appState = {
   // the toggle is re-enabled after every write and must not become usable on
   // a platform that cannot honour it.
   autostartSupported: false,
+  // The context to connect to when a window opens, "" for none
+  autoConnect: "",
 };
 
 // Native popover support - Chrome 114+, Safari 17+, Firefox 125+.
@@ -216,7 +218,12 @@ function initializeApp() {
   refreshHistoryUi();
   refreshProfileUi();
   refreshTemplateUi();
-  refreshContextUi();
+  // Read now: handleUrlParameters below may strip them from the address.
+  const params = new URLSearchParams(window.location.search);
+  Promise.all([refreshContextUi(), loadDesktopSettings()]).then(() => {
+    // A link that names a server is a request for that server.
+    if (!params.has("url") && !params.has("connect")) connectOnOpen();
+  });
 
   nats.setMonitorHandlers({
     onServers: handleMonitorServers,
@@ -412,7 +419,8 @@ function registerServiceWorker() {
 function setupSettings() {
   els.setAutostart.addEventListener("change", handleAutostartToggle);
   els.setQuitOnClose.addEventListener("change", handleQuitOnCloseToggle);
-  loadDesktopSettings();
+  els.setAutoConnect.addEventListener("change", handleAutoConnectChange);
+  els.btnQuit.addEventListener("click", handleQuit);
 }
 
 async function loadDesktopSettings() {
@@ -446,6 +454,49 @@ async function loadDesktopSettings() {
   );
 
   els.setQuitOnClose.checked = !!info.quitOnClose;
+
+  appState.autoConnect = info.autoConnect || "";
+  renderAutoConnect();
+}
+
+/**
+ * The auto-connect picker. A chosen context that has since been deleted stays
+ * in the list, because showing "Nothing" would hide why opening a window
+ * reports an error.
+ */
+function renderAutoConnect() {
+  const items = appState.contexts.map((c) => ({ name: c.name }));
+  const chosen = appState.autoConnect;
+  if (chosen && !items.some((i) => i.name === chosen)) {
+    items.push({ name: chosen, label: `${chosen}  (not found)` });
+  }
+  ui.renderNamedOptions(els.setAutoConnect, items, "Nothing");
+  els.setAutoConnect.value = chosen;
+}
+
+async function handleAutoConnectChange() {
+  const wanted = els.setAutoConnect.value;
+  try {
+    await nats.setAutoConnect(wanted);
+    appState.autoConnect = wanted;
+    ui.showToast(wanted ? `New windows will connect to '${wanted}'` : "Auto-connect turned off", "success");
+  } catch (err) {
+    ui.showToast(err.message, "error");
+  }
+  renderAutoConnect();
+}
+
+/**
+ * Stop the process. The browser may refuse to close the window; then the
+ * banner takes over, and its Start button is the way back.
+ */
+async function handleQuit() {
+  try {
+    await nats.quitBackend();
+    window.close();
+  } catch (err) {
+    ui.showToast(err.message, "error");
+  }
 }
 
 function setAutostartHint(msg) {
@@ -577,6 +628,89 @@ function formIdentity(url) {
   return { key: "manual", kind: "manual", name: host, url, color: "" };
 }
 
+/** Connection status as the backend pushes it, for the live connection. */
+function handleNatsStatus(status, err) {
+  ui.setConnectionState(status, appState.connectedUrl);
+  if (status === "disconnected") {
+    // Connection lost - clear per-connection state so the UI
+    // doesn't act on stale handles after a manual reconnect
+    appState.currentKvBucket = null;
+    appState.currentKvWatcher = null;
+    appState.connectedUrl = null;
+    appState.connectedAs = null;
+    resetDataPanels();
+    stopTailUi();
+    refreshMonitorStatus();
+    if (err) ui.showToast(`Connection lost: ${err.message}`, "error");
+  } else if (status === "connected") {
+    ui.showToast("Reconnected", "success");
+  }
+  renderConnSwitcher();
+}
+
+const handleNatsStats = (stats) => ui.setRtt(stats.rtt);
+
+/**
+ * Show the connection that is now live, named after what the form holds, and
+ * load what depends on it.
+ */
+async function showConnected(url, state = "connected") {
+  appState.connectedUrl = url;
+  appState.connectedAs = formIdentity(url);
+  ui.setConnectionState(state, url);
+  ui.setConnIdentity(
+    appState.connectedAs.kind === "manual" ? "" : appState.connectedAs.name,
+    appState.connectedAs.color,
+  );
+  ui.renderLogDivider(`Connected to ${appState.connectedAs.name}`);
+  closeConnPopover();
+  renderConnSwitcher();
+  refreshMonitorStatus();
+  if (ui.getActiveTab() === "monitor" && activeMonitorSubtab() === "account") {
+    handleMonAccountLoad();
+  }
+
+  await restoreSubscriptions(url);
+
+  const tab = ui.getActiveTab();
+  if (tab === "kv") loadKvBucketsWrapper();
+  else if (tab === "stream") loadStreamsWrapper();
+  else if (tab === "services") loadServices();
+}
+
+/**
+ * What a window does about a connection when it opens. One that is already
+ * live is taken up as it is: connecting again would cut off the window that
+ * made it. Otherwise the auto-connect context, if there is one.
+ */
+async function connectOnOpen() {
+  let live;
+  try {
+    live = await nats.attachToNats(handleNatsStatus, handleNatsStats);
+  } catch (err) {
+    console.error("Could not ask the backend for its connection:", err);
+    return;
+  }
+  // The user was quicker than we were.
+  if (appState.connectedAs || appState.connBusyKey) return;
+
+  if (live) {
+    els.contextSelect.value = live.context;
+    applyContextSelection();
+    els.url.value = live.url;
+    await showConnected(live.url, live.reconnecting ? "reconnecting" : "connected");
+    return;
+  }
+
+  const name = appState.autoConnect;
+  if (!name) return;
+  if (!appState.contexts.some((c) => c.name === name)) {
+    ui.showToast(`Auto-connect: there is no context '${name}'. Choose another in settings.`, "error");
+    return;
+  }
+  await switchConnection(`context:${name}`);
+}
+
 /** Connect with whatever the form holds. Returns whether it worked. */
 async function connectNats() {
   const contextName = appState.contextName;
@@ -585,11 +719,6 @@ async function connectNats() {
     ui.showToast("Please enter a server URL", "error");
     return false;
   }
-
-  // What the connection pill and the saved-subscription list are keyed on. A
-  // context's URL is filled into the field when it is picked, so this starts
-  // correct either way; the backend's answer replaces it once it arrives.
-  let activeUrl = url;
 
   try {
     // Typed URLs go in the history. A context's does not: it was not typed,
@@ -619,55 +748,14 @@ async function connectNats() {
       token: els.authToken.value.trim(),
     };
 
-    const res = await nats.connectToNats(
-      url,
-      authOptions,
-      (status, err) => {
-        ui.setConnectionState(status, activeUrl);
-        if (status === "disconnected") {
-          // Connection lost - clear per-connection state so the UI
-          // doesn't act on stale handles after a manual reconnect
-          appState.currentKvBucket = null;
-          appState.currentKvWatcher = null;
-          appState.connectedUrl = null;
-          appState.connectedAs = null;
-          resetDataPanels();
-          stopTailUi();
-          refreshMonitorStatus();
-          if (err) ui.showToast(`Connection lost: ${err.message}`, "error");
-        } else if (status === "connected") {
-          ui.showToast("Reconnected", "success");
-        }
-        renderConnSwitcher();
-      },
-      (stats) => ui.setRtt(stats.rtt)
-    );
-
-    activeUrl = res.url || url;
-    appState.connectedUrl = activeUrl;
-    appState.connectedAs = formIdentity(activeUrl);
-    ui.setConnectionState("connected", activeUrl);
-    ui.setConnIdentity(
-      appState.connectedAs.kind === "manual" ? "" : appState.connectedAs.name,
-      appState.connectedAs.color,
-    );
-    ui.renderLogDivider(`Connected to ${appState.connectedAs.name}`);
+    const res = await nats.connectToNats(url, authOptions, handleNatsStatus, handleNatsStats);
     ui.showToast(
       contextName ? `Connected using context '${contextName}'` : "Connected to NATS",
       "success"
     );
-    closeConnPopover();
-    refreshMonitorStatus();
-    if (ui.getActiveTab() === "monitor" && activeMonitorSubtab() === "account") {
-      handleMonAccountLoad();
-    }
-
-    await restoreSubscriptions(activeUrl);
-
-    const tab = ui.getActiveTab();
-    if (tab === "kv") loadKvBucketsWrapper();
-    else if (tab === "stream") loadStreamsWrapper();
-    else if (tab === "services") loadServices();
+    // The pill and the saved subscriptions are keyed on the URL that was
+    // dialled, which for a context only the backend knows for certain.
+    await showConnected(res.url || url);
     return true;
   } catch (err) {
     console.error("Connection error:", err);
@@ -1184,6 +1272,7 @@ async function refreshContextUi(select = appState.contextName) {
   els.contextSelect.value = appState.contexts.some((c) => c.name === select) ? select : "";
   applyContextSelection();
   renderConnSwitcher();
+  renderAutoConnect();
 }
 
 /** The context currently picked in the popover, or null in manual mode. */

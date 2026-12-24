@@ -37,6 +37,8 @@ export const els = {
   setAutostartRow: $("setAutostartRow"),
   setAutostartHint: $("setAutostartHint"),
   setQuitOnClose: $("setQuitOnClose"),
+  setAutoConnect: $("setAutoConnect"),
+  btnQuit: $("btnQuit"),
   setExe: $("setExe"),
   setLog: $("setLog"),
   setLogRow: $("setLogRow"),

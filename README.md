@@ -65,7 +65,13 @@ Running it twice does not start a second copy — the second invocation notices
 the first and just opens a browser at it.
 
 By default the process keeps running after you close its window, so the next
-one opens instantly. To have closing the window stop it instead, turn on
+one opens instantly. On Windows it has a tray icon while it runs: click it to
+open a window, right-click it to quit. **Quit nats-desk** in the ⚙ settings
+panel does the same on every platform. About 30 seconds after the last window
+closes it disconnects from NATS; pick a context under **When nats-desk opens,
+connect to** in the same panel and the next window connects by itself.
+
+To have closing the window stop it instead, turn on
 **Quit nats-desk when its window closes** in the ⚙ settings panel. It waits
 about 30 seconds after the last window goes, so a reload, or a computer waking
 from sleep, does not count.

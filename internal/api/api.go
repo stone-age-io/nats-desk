@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -31,6 +32,21 @@ type API struct {
 	// OnQuitOnClose is told when the quit-on-close setting changes, so the
 	// running process honours it at once rather than from its next start.
 	OnQuitOnClose func(bool)
+
+	// OnQuit asks the process to exit.
+	OnQuit func()
+
+	// What the live connection was made with, for a window that opens after
+	// it was. Means nothing while the manager is disconnected.
+	liveMu      sync.Mutex
+	liveURL     string
+	liveContext string
+}
+
+func (a *API) setLive(url, context string) {
+	a.liveMu.Lock()
+	defer a.liveMu.Unlock()
+	a.liveURL, a.liveContext = url, context
 }
 
 func New(mgr *natsconn.Manager, mon *monitor.Monitor, log *slog.Logger) *API {
@@ -128,6 +144,7 @@ func (a *API) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	a.setLive(req.URL, "")
 	info, _ := a.mgr.ServerInfo()
 	writeJSON(w, http.StatusOK, map[string]any{"connected": true, "info": info})
 }
@@ -137,8 +154,24 @@ func (a *API) disconnect(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"connected": false})
 }
 
+// status describes the live connection fully enough for a window that did not
+// make it to show it.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"connected": a.mgr.IsConnected()})
+	nc, err := a.mgr.Conn()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"connected": false})
+		return
+	}
+	info, _ := a.mgr.ServerInfo()
+	a.liveMu.Lock()
+	defer a.liveMu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"connected":    true,
+		"reconnecting": nc.IsReconnecting(),
+		"url":          a.liveURL,
+		"context":      a.liveContext,
+		"info":         info,
+	})
 }
 
 func (a *API) info(w http.ResponseWriter, r *http.Request) {

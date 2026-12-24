@@ -112,7 +112,8 @@ nats-desk/
 │   ├── appdir/                 # the two per-user directories we write to
 │   ├── applog/                 # stderr, or a file when there is no console
 │   ├── autostart/              # start at sign-in: Run key, plist, .desktop
-│   ├── settings/               # process preferences: quit-on-close
+│   ├── tray/                   # the Windows tray icon; a no-op elsewhere
+│   ├── settings/               # process preferences: quit-on-close, auto-connect
 │   ├── scheme/                 # the natsdesk:// handler
 │   └── buildinfo/              # the version, stamped in by the linker
 └── Makefile
@@ -256,6 +257,42 @@ window that was still open, and the window went on looking normal. Details:
   the machine sleeps fires the moment it wakes, before the page can
   reconnect. In steps, a sleep of any length costs one step.
 - "last window gone" is logged, so the log can tell a drop from a close.
+
+**With no window open for 30 seconds, the NATS connection is dropped.** A
+message that arrives with no window open is shown to nobody, and a window
+opened later makes its own subscriptions. Keeping the connection only kept
+the old ones running, using up the 200 messages per window cap.
+`Server.OnAway` does it, on the same countdown as quit-on-close. The `$SYS`
+connection and the `:8222` URLs stay, because their credentials may have been
+typed and are stored nowhere.
+
+**A window that opens takes up the connection that is already there.** It used
+to start as "Disconnected" whatever the backend was doing. `connectOnOpen`
+asks `/api/status`, which carries the URL and context the connection was made
+with, and only connects by itself when there is none, because a second connect
+would cut off the window that made the first. A page also drops its own
+subscriptions on `pagehide`, or every reload would leave a copy running.
+
+**Auto-connect is one chosen context, not the last one used.** A quick look
+at prod must not mean the next window opens on prod. Only the name is stored,
+in `settings.json`; a typed URL cannot be chosen, because its credentials
+would have to be stored somewhere. It acts when a window opens and at no other
+time, so it never undoes a Disconnect.
+
+**The tray icon is Windows only and written out by hand.** It exists because a
+background process with nothing on screen could be stopped only from Task
+Manager. `fyne.io/systray` needs cgo on macOS, and on Linux a tray depends on
+the desktop, so those have the Quit button in settings instead. Details:
+
+- The hidden window is an ordinary one, not message-only. Message-only windows
+  do not receive `TaskbarCreated`, and without that the icon is gone for good
+  when Explorer restarts, or never comes when we start before the taskbar.
+- The icon is removed on exit. Windows leaves a dead one there otherwise.
+- A click brings the open app window to the front, found by its title
+  (`browse.Focus`), and only opens one when there is none. Chrome was seen to
+  open a second window for the same `--app` URL. A second click within a
+  second is ignored, because people double-click tray icons.
+- `-dev` has none.
 
 **`sw.js` is no longer empty, and it never actually shipped when it was.** It
 sat at `frontend/` rather than `frontend/public/`, so vite never copied it and
@@ -874,9 +911,10 @@ To produce the cold-PWA-click case by hand, stop the backend and run
 `chrome.exe --app=http://127.0.0.1:<port>/` directly. That is exactly what the
 installed shortcut does.
 
-`--app=` windows are deduplicated by Chrome: asking for one whose URL already
-has a window focuses the existing window instead of opening a second. Close
-the window first or a launch test will look like it did nothing.
+`--app=` windows are sometimes deduplicated by Chrome: asking for one whose
+URL already has a window can focus that window instead of opening a second.
+Close the window first or a launch test may look like it did nothing. Do not
+rely on it either: a launch with `?token=` in the URL opened a second one.
 
 To run a test copy beside the real one, give it another `-port` and point
 `APPDATA` and `LOCALAPPDATA` at the scratchpad: the token, `settings.json` and

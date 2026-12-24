@@ -25,15 +25,9 @@ import (
 	"github.com/stone-age-io/nats-desk/internal/scheme"
 	"github.com/stone-age-io/nats-desk/internal/server"
 	"github.com/stone-age-io/nats-desk/internal/settings"
+	"github.com/stone-age-io/nats-desk/internal/tray"
 	"github.com/stone-age-io/nats-desk/internal/ws"
 )
-
-// closeGrace is how long quit-on-close waits after the last window goes. All
-// we can see is the push channel dropping, which a reload does, and so does a
-// machine waking from sleep. This is the time an open window has to reconnect.
-// Quitting under one that is still open is much worse than lingering a while
-// after the last one closed.
-const closeGrace = 30 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -114,7 +108,7 @@ func run() (err error) {
 		case *idleTimeout > 0:
 			return *idleTimeout
 		case quitOnClose && !*dev:
-			return closeGrace
+			return server.AwayGrace
 		}
 		return 0
 	}
@@ -170,6 +164,16 @@ func run() (err error) {
 	mgr := natsconn.New(hub)
 	defer mgr.Disconnect()
 
+	// With no window open nothing shows the messages, and a window opened later
+	// makes its own subscriptions. Holding the connection would only keep the
+	// old ones running for nobody.
+	srv.OnAway = func() {
+		if mgr.IsConnected() {
+			log.Info("no window open, disconnecting from NATS")
+			mgr.Disconnect()
+		}
+	}
+
 	// Monitoring borrows the data connection for the account-scoped endpoints
 	// and opens its own for anything system-account or HTTP.
 	mon := monitor.New(mgr, hub, log)
@@ -178,6 +182,15 @@ func run() (err error) {
 	srv.Mount("/ws", hub)
 	a := api.New(mgr, mon, log)
 	a.OnQuitOnClose = func(on bool) { srv.SetIdleTimeout(idleFor(on)) }
+
+	quit := make(chan struct{}, 1)
+	askQuit := func() {
+		select {
+		case quit <- struct{}{}:
+		default: // already asked
+		}
+	}
+	a.OnQuit = askQuit
 	a.Register(srv)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -203,9 +216,27 @@ func run() (err error) {
 		openUI(srv.StartURL(), *tab, log)
 	}
 
+	// Not in -dev, where the terminal that ran us is the way to stop us and the
+	// window is Vite's.
+	if !*dev {
+		open := func() {
+			if !browse.Focus() {
+				openUI(srv.StartURL(), *tab, log)
+			}
+		}
+		remove, err := tray.Show("nats-desk", open, askQuit)
+		if err != nil {
+			log.Warn("could not show the tray icon", "err", err)
+		} else {
+			defer remove()
+		}
+	}
+
 	select {
 	case err := <-errc:
 		return err
+	case <-quit:
+		log.Info("asked to quit, shutting down")
 	case <-ctx.Done():
 		log.Info("shutting down")
 	case <-srv.Idle():

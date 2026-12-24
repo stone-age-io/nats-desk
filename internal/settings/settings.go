@@ -30,6 +30,11 @@ type Settings struct {
 	// QuitOnClose stops the process shortly after its last window closes,
 	// rather than leaving it running for the next one.
 	QuitOnClose bool `json:"quitOnClose"`
+
+	// AutoConnect names the NATS CLI context a window connects to when it
+	// opens. Empty means none. Only a name: the credentials stay in the
+	// context's own files.
+	AutoConnect string `json:"autoConnect,omitempty"`
 }
 
 // mu makes Update a read-modify-write that two windows cannot interleave.

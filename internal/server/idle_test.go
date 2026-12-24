@@ -91,6 +91,24 @@ func TestReconnectAfterFirstStepKeepsRunning(t *testing.T) {
 	}
 }
 
+// OnAway drops the NATS connection, so it must not run while any window is open.
+func TestAwayOnlyWithNoWindow(t *testing.T) {
+	s := idleServer()
+	calls := 0
+	s.OnAway = func() { calls++ }
+
+	s.ClientConnected()
+	s.away()
+	if calls != 0 {
+		t.Fatal("reported away with a window open")
+	}
+	s.ClientDisconnected()
+	s.away()
+	if calls != 1 {
+		t.Fatalf("OnAway ran %d times with no window open, want 1", calls)
+	}
+}
+
 func TestNoTimeoutNeverIdles(t *testing.T) {
 	s := idleServer()
 	s.ClientConnected()
