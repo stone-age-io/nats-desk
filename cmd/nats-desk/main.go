@@ -28,11 +28,12 @@ import (
 	"github.com/stone-age-io/nats-desk/internal/ws"
 )
 
-// closeGrace is how long quit-on-close waits after the last window goes. Long
-// enough that a reload, which drops the push channel and opens a new one, is
-// not mistaken for closing the window; short enough that the process is gone
-// by the time anyone goes looking for it.
-const closeGrace = 5 * time.Second
+// closeGrace is how long quit-on-close waits after the last window goes. All
+// we can see is the push channel dropping, which a reload does, and so does a
+// machine waking from sleep. This is the time an open window has to reconnect.
+// Quitting under one that is still open is much worse than lingering a while
+// after the last one closed.
+const closeGrace = 30 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -41,7 +42,7 @@ func main() {
 	}
 }
 
-func run() error {
+func run() (err error) {
 	var (
 		port        = flag.Int("port", server.DefaultPort, "loopback port to listen on")
 		dev         = flag.Bool("dev", false, "developer mode: skip auth, allow the Vite dev origin")
@@ -67,6 +68,14 @@ func run() error {
 		log.Info("console build started outside a terminal, so its console window was closed; " +
 			"link with -H=windowsgui to stop it appearing at all")
 	}
+
+	// main prints the error too, but only to a stderr that a windowed build
+	// does not have.
+	defer func() {
+		if err != nil {
+			log.Error("exiting", "err", err)
+		}
+	}()
 
 	// A natsdesk:// argument means a browser sent us, not a person at a
 	// prompt: the installed app found nothing listening and used the URL

@@ -10,6 +10,8 @@ export const els = {
   // --- Chrome ---------------------------------------------------------------
   toastContainer: $("toast-container"),
   tabBar: $("tabBar"),
+  backendBanner: $("backendBanner"),
+  btnBackendStart: $("btnBackendStart"),
 
   // --- Connection (app bar + popover) --------------------------------------
   connPopover: $("connPopover"),

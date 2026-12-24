@@ -163,6 +163,17 @@ sends the log to its file. To check a binary, read the PE subsystem field - the
 for console. `go version -m` can only hint: a `make` build shows
 `-trimpath=true`, and `-trimpath` also stops it recording the ldflags.
 
+**`detachConsole` keeps the `os.File`s it replaces, and must.** It used to set
+`os.Stdin`, `os.Stdout` and `os.Stderr` to nil and forget them. `FreeConsole`
+has already closed those handles, and a forgotten `os.File` closes its handle
+again at the first garbage collection. By then Windows may have reused the
+number for one of the Go runtime's own handles, and the process dies with
+`semasleep wait_failed`, or with nothing at all. It showed up as "the backend
+is not running" seconds after a launch: 14 of 41 runs in one log ended that
+way, and 4 of 12 copies in a 45 second test. `consoleFiles` holds the
+references. `applog` also hands its file to `debug.SetCrashOutput`, because a
+fatal error goes to a stderr this process does not have.
+
 **The log is appended to, not truncated per run, because runs overlap.** Every
 double-click of an already-running copy starts a second process that lives
 just long enough to find the port taken and exit. Truncating on open would
@@ -216,7 +227,7 @@ between calls or it would rewrite on every start forever.
 
 **Quit-on-close is the idle timeout, set from a setting.** The backend cannot
 see a window close; it sees the last push-channel socket go. So the setting
-just picks the idle timeout - a 5 second grace when on, which a reload's
+just picks the idle timeout - a 30 second grace when on, which a reload's
 dropped-and-reopened socket fits inside, and none when off - and
 `Server.SetIdleTimeout` applies a change at once. `--idle-timeout`, when given,
 wins for that run, and `-dev` ignores the setting so closing the Vite tab does
@@ -230,6 +241,21 @@ when something needed it - connecting to NATS, or monitoring - so a window that
 never did either was invisible to the socket count, and closing it could never
 trigger an idle shutdown. That was already a latent bug in `--idle-timeout`;
 quit-on-close made it the main path.
+
+**A dropped socket is reopened, and the idle countdown counts in steps.** A
+socket going is not the same as a window closing, and it used to be treated
+as if it were: the page never reopened one, so the backend quit under a
+window that was still open, and the window went on looking normal. Details:
+
+- The first retry is immediate, not on a timer, because a hidden window's
+  timers can be held for a minute. After that it retries every 2s and shows a
+  banner with a Start button (`natsdesk://start`, as on the offline page).
+- When the socket is back the page asks `/api/status` and re-registers the
+  `:8222` URLs, because the backend may be a new process.
+- `countDown` runs one second at a time. A single timer that comes due while
+  the machine sleeps fires the moment it wakes, before the page can
+  reconnect. In steps, a sleep of any length costs one step.
+- "last window gone" is logged, so the log can tell a drop from a close.
 
 **`sw.js` is no longer empty, and it never actually shipped when it was.** It
 sat at `frontend/` rather than `frontend/public/`, so vite never copied it and
@@ -938,7 +964,8 @@ monitoring rate arithmetic, folding STATSZ route pools into one link per peer
 (and their rates across a reset), which server a `:8222` answer came from, the
 `natsdesk://` argument parsing, the token
 file's accept/reject rules, and the idle countdown quit-on-close relies on -
-that a reload survives it and turning it off cancels one already running.
+that a reload survives it, that it runs its full length in steps, and that
+turning it off cancels one already running.
 `TestDistIsCurrent` is not a logic test but a guard on the repository: it is
 what fails when `frontend/dist` falls behind its sources. The HTTP and NATS
 layers are covered by driving the real UI against a real server, not by unit

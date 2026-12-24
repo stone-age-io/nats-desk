@@ -170,8 +170,32 @@ function setupDropReporting() {
   });
 }
 
+/**
+ * Say when the backend has gone. Without this the window looks perfectly
+ * normal until something is clicked.
+ *
+ * A backend that comes back may be a new process, which has forgotten the
+ * monitoring URLs, so they are put back the way they are at load.
+ */
+function setupBackendBanner() {
+  nats.setBackendHandlers({
+    onLost: () => { els.backendBanner.hidden = false; },
+    onBack: () => {
+      els.backendBanner.hidden = true;
+      restoreMonitorHttp().then(loadMonitor);
+    },
+  });
+  // The same way the offline page starts it. The window stays where it is and
+  // the push channel's own retry notices when the port is up.
+  els.btnBackendStart.addEventListener("click", () => {
+    window.location.href = "natsdesk://start";
+  });
+}
+
 function initializeApp() {
-  // First, so the backend counts this window as open from the moment it is.
+  setupBackendBanner();
+
+  // Early, so the backend counts this window as open from the moment it is.
   nats.openPushChannel();
 
   ui.initializeEventDelegation();

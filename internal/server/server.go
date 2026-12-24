@@ -66,6 +66,9 @@ type Server struct {
 	idle      chan struct{}
 }
 
+// idleTick is the longest single step of the idle countdown. See countDown.
+const idleTick = time.Second
+
 // ErrAddrInUse reports that another instance already holds the port.
 var ErrAddrInUse = errors.New("address already in use")
 
@@ -208,12 +211,29 @@ func (s *Server) ClientDisconnected() {
 	if s.clients > 0 || s.opts.IdleTimeout <= 0 {
 		return
 	}
-	s.idleTimer = time.AfterFunc(s.opts.IdleTimeout, func() {
+	s.log.Info("last window gone, quitting unless one comes back", "in", s.opts.IdleTimeout)
+	s.countDown(s.opts.IdleTimeout)
+}
+
+// countDown goes idle once left has passed with no clients. The caller holds
+// s.mu.
+//
+// It counts in short steps rather than setting one timer, because of sleep. A
+// timer that comes due while the machine is asleep fires the moment it wakes,
+// before the page has had a chance to reopen the socket that sleep broke.
+// Counting in steps, a sleep of any length costs one step.
+func (s *Server) countDown(left time.Duration) {
+	step := min(left, idleTick)
+	s.idleTimer = time.AfterFunc(step, func() {
 		s.mu.Lock()
-		n := s.clients
-		s.mu.Unlock()
-		if n == 0 {
-			s.idleOnce.Do(func() { close(s.idle) })
+		defer s.mu.Unlock()
+		if s.clients > 0 || s.opts.IdleTimeout <= 0 {
+			return
 		}
+		if left > step {
+			s.countDown(left - step)
+			return
+		}
+		s.idleOnce.Do(func() { close(s.idle) })
 	})
 }

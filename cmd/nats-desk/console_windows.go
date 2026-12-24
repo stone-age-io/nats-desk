@@ -14,6 +14,10 @@ var (
 	procGetConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
 )
 
+// consoleFiles keeps the console's os.Files reachable for the life of the
+// process, and must not be removed as unused. See detachConsole.
+var consoleFiles []*os.File
+
 // detachConsole closes the console window that a console-subsystem build is
 // given when it is started from Explorer, the Run key or the natsdesk://
 // handler, and reports whether it did.
@@ -40,11 +44,19 @@ func detachConsole() bool {
 	// Note which standard handles are the console before leaving it. One a
 	// parent redirected to a pipe or a file is still good afterwards, and
 	// must keep working.
-	var onConsole []**os.File
-	for _, f := range []**os.File{&os.Stdin, &os.Stdout, &os.Stderr} {
+	type std struct {
+		file **os.File
+		id   uint32
+	}
+	var onConsole []std
+	for _, s := range []std{
+		{&os.Stdin, windows.STD_INPUT_HANDLE},
+		{&os.Stdout, windows.STD_OUTPUT_HANDLE},
+		{&os.Stderr, windows.STD_ERROR_HANDLE},
+	} {
 		var mode uint32
-		if *f != nil && windows.GetConsoleMode(windows.Handle((*f).Fd()), &mode) == nil {
-			onConsole = append(onConsole, f)
+		if *s.file != nil && windows.GetConsoleMode(windows.Handle((*s.file).Fd()), &mode) == nil {
+			onConsole = append(onConsole, s)
 		}
 	}
 
@@ -55,8 +67,18 @@ func detachConsole() bool {
 	// Those handles now name a console we are no longer attached to.
 	// Clearing them is what sends applog to its file, exactly as it does
 	// for a -H=windowsgui build.
-	for _, f := range onConsole {
-		*f = nil
+	//
+	// The old files are kept, never dropped. FreeConsole has already closed
+	// their handles, and an unreachable os.File closes its handle again when
+	// it is garbage collected. By then Windows may have given that number to
+	// one of the Go runtime's own handles, and the process dies.
+	//
+	// Windows is told as well, for the same reason: the runtime asks it for
+	// stderr when it crashes, and would write to whatever has that number now.
+	for _, s := range onConsole {
+		consoleFiles = append(consoleFiles, *s.file)
+		*s.file = nil
+		_ = windows.SetStdHandle(s.id, 0)
 	}
 	return true
 }

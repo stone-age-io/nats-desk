@@ -115,6 +115,11 @@ let statsHandler = null;
 let kvWatchHandler = null;
 let tailHandler = null;
 let droppedHandler = null;
+let backendHandlers = {};
+let channelLost = false; // the socket has dropped and is not back yet
+let retryTimer = null;
+
+const WS_RETRY_MS = 2000;
 let monitorHandlers = {};
 
 /**
@@ -134,6 +139,14 @@ export function setMonitorHandlers({ onServers, onEvent, onStatus }) {
   monitorHandlers = { onServers, onEvent, onStatus };
 }
 
+/**
+ * Called when the backend stops answering, and when it is back. A socket that
+ * drops and reopens at the first attempt reports only that it is back.
+ */
+export function setBackendHandlers({ onLost, onBack }) {
+  backendHandlers = { onLost, onBack };
+}
+
 function wsUrl() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${location.host}/ws`;
@@ -144,6 +157,10 @@ function wsUrl() {
  *
  * Resolves once the socket is open so callers can be sure a subscription
  * created straight afterwards will not miss its first messages.
+ *
+ * A socket that closes is always reopened. The backend counts sockets to tell
+ * whether a window is open, so a window that lost its socket and left it at
+ * that would have the backend quit underneath it.
  */
 function connectWs() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -152,11 +169,26 @@ function connectWs() {
 
   wsReady = new Promise((resolve, reject) => {
     ws = new WebSocket(wsUrl());
-    ws.onopen = () => resolve();
+    let opened = false;
+    ws.onopen = () => {
+      opened = true;
+      resolve();
+      if (channelLost) channelBack();
+    };
     ws.onerror = () => reject(new Error("Could not open the push channel"));
     ws.onclose = () => {
       ws = null;
       wsReady = null;
+      channelLost = true;
+      if (opened) {
+        // At once and not on a timer: a hidden window's timers can be held
+        // for a minute, which is longer than the backend waits.
+        openPushChannel();
+        return;
+      }
+      if (backendHandlers.onLost) backendHandlers.onLost();
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(openPushChannel, WS_RETRY_MS);
     };
     ws.onmessage = (ev) => {
       let frame;
@@ -172,13 +204,34 @@ function connectWs() {
 }
 
 /**
+ * The channel is open again after a drop. Status changes pushed in between
+ * were missed, and a backend that restarted has no NATS connection at all, so
+ * ask rather than go on showing one that may be gone.
+ */
+async function channelBack() {
+  channelLost = false;
+  if (connected) {
+    try {
+      const status = await get("/api/status");
+      if (!status.connected) {
+        connected = false;
+        if (statusHandler) statusHandler("disconnected", null);
+      }
+    } catch {
+      // Gone again already; the socket's own close handler deals with it.
+    }
+  }
+  if (backendHandlers.onBack) backendHandlers.onBack();
+}
+
+/**
  * Open the push channel at load rather than on first use.
  *
  * The backend counts open sockets to tell whether any window is still showing
  * the app, and that count is what quit-on-close and --idle-timeout act on. A
  * window that never connected to NATS would otherwise never be counted, and
- * closing it could never stop the process. A failure here is not reported:
- * whatever needs the channel next will try again and say so.
+ * closing it could never stop the process. A failure here needs no handling:
+ * the socket's close handler reports it and tries again.
  */
 export function openPushChannel() {
   connectWs().catch(() => {});

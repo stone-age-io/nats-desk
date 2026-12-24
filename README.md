@@ -66,8 +66,9 @@ the first and just opens a browser at it.
 
 By default the process keeps running after you close its window, so the next
 one opens instantly. To have closing the window stop it instead, turn on
-**Quit nats-desk when its window closes** in the ⚙ settings panel. It waits a
-few seconds after the last window goes, so a reload does not count.
+**Quit nats-desk when its window closes** in the ⚙ settings panel. It waits
+about 30 seconds after the last window goes, so a reload, or a computer waking
+from sleep, does not count.
 `--idle-timeout`, when given, overrides this for that run.
 
 ### Install it as an app

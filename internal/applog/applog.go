@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 
 	"github.com/stone-age-io/nats-desk/internal/appdir"
 )
@@ -74,5 +75,9 @@ func destination() (io.Writer, string) {
 	if err != nil {
 		return io.Discard, ""
 	}
+	// The runtime writes a panic or a fatal error to stderr, which we have
+	// just established does not exist. Without this a crash leaves no trace.
+	// An error here only costs us that trace.
+	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 	return f, p
 }

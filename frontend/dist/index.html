@@ -20,8 +20,8 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json"/>
-  <script type="module" crossorigin src="/assets/index-CpYFEWB_.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-HCEfi0fJ.css">
+  <script type="module" crossorigin src="/assets/index-GA-nR8L3.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-D9OBvV9n.css">
 </head>
 <body data-conn="disconnected">
 
@@ -66,6 +66,12 @@
             popovertarget="settingsPopover" aria-haspopup="dialog">&#9881;</button>
   </header>
 
+  <!-- Shown while the local process is not answering. See setupBackendBanner. -->
+  <div id="backendBanner" class="backend-banner" role="alert" hidden>
+    <span>nats-desk is not responding. It may have stopped.</span>
+    <button id="btnBackendStart" type="button">Start nats-desk</button>
+  </div>
+
   <!-- ==================================================================== -->
   <!-- APP SETTINGS POPOVER                                                 -->
   <!-- ==================================================================== -->
@@ -98,8 +104,8 @@
       <span>
         Quit nats-desk when its window closes
         <span class="muted-xs block-hint">
-          Stops the local process a few seconds after the last nats-desk window
-          or tab is closed. Off, it keeps running in the background so the next
+          Stops the local process about 30 seconds after the last nats-desk
+          window or tab is closed. Off, it keeps running in the background so the next
           window opens straight away.
         </span>
       </span>
