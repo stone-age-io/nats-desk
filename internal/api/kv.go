@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stone-age-io/nats-desk/internal/natsconn"
@@ -12,6 +13,10 @@ import (
 // KV keys may contain '/' and '.', so the path parameter is a trailing
 // wildcard rather than a single segment - "{key}" would truncate
 // "config/db/host" at the first slash.
+//
+// Every key route names its bucket. There used to be one open bucket that they
+// all acted on, and a second window opening another one moved it: the first
+// window's next save went to a bucket it was not showing.
 
 func (a *API) registerKV(route func(string, http.HandlerFunc)) {
 	route("GET /api/kv/buckets", a.kvBuckets)
@@ -19,15 +24,14 @@ func (a *API) registerKV(route func(string, http.HandlerFunc)) {
 	route("PUT /api/kv/buckets", a.kvUpdateBucket)
 	route("DELETE /api/kv/buckets/{bucket}", a.kvDestroyBucket)
 	route("POST /api/kv/open", a.kvOpen)
-	route("POST /api/kv/watch", a.kvStartWatch)
-	route("DELETE /api/kv/watch", a.kvStopWatch)
-	route("GET /api/kv/status", a.kvStatus)
-	route("GET /api/kv/keys", a.kvKeys)
-	route("GET /api/kv/keys/{key...}", a.kvGet)
-	route("PUT /api/kv/keys/{key...}", a.kvPut)
-	route("DELETE /api/kv/keys/{key...}", a.kvDelete)
-	route("POST /api/kv/purge/{key...}", a.kvPurge)
-	route("GET /api/kv/history/{key...}", a.kvHistory)
+	route("GET /api/kv/buckets/{bucket}/status", a.kvStatus)
+	route("POST /api/kv/buckets/{bucket}/watch", a.kvStartWatch)
+	route("DELETE /api/kv/watch/{id}", a.kvStopWatch)
+	route("GET /api/kv/buckets/{bucket}/keys/{key...}", a.kvGet)
+	route("PUT /api/kv/buckets/{bucket}/keys/{key...}", a.kvPut)
+	route("DELETE /api/kv/buckets/{bucket}/keys/{key...}", a.kvDelete)
+	route("POST /api/kv/buckets/{bucket}/purge/{key...}", a.kvPurge)
+	route("GET /api/kv/buckets/{bucket}/history/{key...}", a.kvHistory)
 }
 
 func (a *API) kvBuckets(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +83,7 @@ func (a *API) kvDestroyBucket(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// kvOpen selects the bucket. It deliberately does NOT start the watcher:
+// kvOpen checks that the bucket exists. It deliberately does NOT start the watcher:
 // WatchAll replays all existing keys the moment it starts, and the client
 // cannot have its handler registered until this call returns. Watching is a
 // separate step so the replay cannot outrun the listener.
@@ -102,20 +106,26 @@ func (a *API) kvOpen(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) kvStartWatch(w http.ResponseWriter, r *http.Request) {
-	if err := a.mgr.WatchKvBucket(r.Context()); err != nil {
+	id, err := a.mgr.WatchKvBucket(r.Context(), r.PathValue("bucket"))
+	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"watching": true})
+	writeJSON(w, http.StatusOK, map[string]any{"id": id})
 }
 
 func (a *API) kvStopWatch(w http.ResponseWriter, r *http.Request) {
-	a.mgr.StopKvWatcher()
+	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, errors.New("bad watch id"))
+		return
+	}
+	a.mgr.StopKvWatch(id)
 	writeJSON(w, http.StatusOK, map[string]any{"watching": false})
 }
 
 func (a *API) kvStatus(w http.ResponseWriter, r *http.Request) {
-	st, err := a.mgr.KvStatus(r.Context())
+	st, err := a.mgr.KvStatus(r.Context(), r.PathValue("bucket"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -123,17 +133,8 @@ func (a *API) kvStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-func (a *API) kvKeys(w http.ResponseWriter, r *http.Request) {
-	keys, err := a.mgr.KvKeys(r.Context())
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, keys)
-}
-
 func (a *API) kvGet(w http.ResponseWriter, r *http.Request) {
-	e, err := a.mgr.KvGet(r.Context(), r.PathValue("key"))
+	e, err := a.mgr.KvGet(r.Context(), r.PathValue("bucket"), r.PathValue("key"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -171,7 +172,7 @@ func (a *API) kvPut(w http.ResponseWriter, r *http.Request) {
 		fail(w, errors.New("value was not valid base64"))
 		return
 	}
-	rev, err := a.mgr.KvPut(r.Context(), r.PathValue("key"), value, req.LastRevision)
+	rev, err := a.mgr.KvPut(r.Context(), r.PathValue("bucket"), r.PathValue("key"), value, req.LastRevision)
 	if err != nil {
 		var conflict *natsconn.KvConflictError
 		if errors.As(err, &conflict) {
@@ -189,7 +190,7 @@ func (a *API) kvPut(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) kvDelete(w http.ResponseWriter, r *http.Request) {
-	if err := a.mgr.KvDelete(r.Context(), r.PathValue("key")); err != nil {
+	if err := a.mgr.KvDelete(r.Context(), r.PathValue("bucket"), r.PathValue("key")); err != nil {
 		fail(w, err)
 		return
 	}
@@ -197,7 +198,7 @@ func (a *API) kvDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) kvPurge(w http.ResponseWriter, r *http.Request) {
-	if err := a.mgr.KvPurge(r.Context(), r.PathValue("key")); err != nil {
+	if err := a.mgr.KvPurge(r.Context(), r.PathValue("bucket"), r.PathValue("key")); err != nil {
 		fail(w, err)
 		return
 	}
@@ -205,7 +206,7 @@ func (a *API) kvPurge(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) kvHistory(w http.ResponseWriter, r *http.Request) {
-	hist, err := a.mgr.KvHistory(r.Context(), r.PathValue("key"))
+	hist, err := a.mgr.KvHistory(r.Context(), r.PathValue("bucket"), r.PathValue("key"))
 	if err != nil {
 		fail(w, err)
 		return

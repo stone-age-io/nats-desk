@@ -307,17 +307,25 @@ export function highlightBucket(bucket) {
   activateRow(els.kvBucketList, rows.find((r) => r.textContent === bucket));
 }
 
+/**
+ * Add a key's row and return it. The caller keeps the row and checks for
+ * duplicates: looking either up in the DOM for each key of a big bucket scans
+ * the whole list every time.
+ */
 export function addKvKey(key, onSelect) {
-  if (els.kvKeyList.querySelector(`[data-key="${CSS.escape(key)}"]`)) return;
-  // First key replaces the empty-state placeholder
-  els.kvKeyList.querySelector(".empty")?.remove();
+  // First key replaces the empty-state placeholder, which is only ever there
+  // alone, so there is no need to search for it
+  const first = els.kvKeyList.firstElementChild;
+  if (first?.classList.contains("empty")) first.remove();
   const row = listRow(key, onSelect);
   row.dataset.key = key;
+  row.hidden = !matchesFilter(row, els.kvFilter.value.toLowerCase());
   els.kvKeyList.append(row);
+  return row;
 }
 
-export function removeKvKey(key) {
-  els.kvKeyList.querySelector(`[data-key="${CSS.escape(key)}"]`)?.remove();
+export function removeKvKey(row) {
+  row?.remove();
   if (!els.kvKeyList.querySelector(".list-row")) {
     setEmpty(els.kvKeyList, "No keys in this bucket");
   }
@@ -1177,8 +1185,17 @@ export function filterLogs(val) {
 export function filterList(inputElement, containerElement, childSelector = ".list-row") {
   const term = inputElement.value.toLowerCase();
   containerElement.querySelectorAll(childSelector).forEach((child) => {
-    child.hidden = !child.innerText.toLowerCase().includes(term);
+    child.hidden = !matchesFilter(child, term);
   });
+}
+
+/**
+ * textContent, not innerText. innerText needs an up-to-date layout, and hiding
+ * the row before invalidates it, so filtering laid out the whole list again
+ * for every row: 35 seconds a keystroke with 2500 keys.
+ */
+function matchesFilter(el, term) {
+  return el.textContent.toLowerCase().includes(term);
 }
 
 // ============================================================================

@@ -21,11 +21,11 @@ type nopSink struct{}
 func (nopSink) Message(uint64, string, string, []byte, nats.Header) {}
 func (nopSink) Status(string, error)                                {}
 func (nopSink) Stats(float64)                                       {}
-func (nopSink) KvChange(string, string)                             {}
+func (nopSink) KvChange(string, string, string)                     {}
 func (nopSink) TailMessage(TailMsg)                                 {}
 func (nopSink) GatherReply(string, string, []byte, nats.Header)     {}
 
-// kvManager connects a Manager to a fresh JetStream server and opens a bucket.
+// kvManager connects a Manager to a fresh JetStream server and creates a bucket.
 func kvManager(t *testing.T) *Manager {
 	t.Helper()
 	s, err := server.NewServer(&server.Options{
@@ -55,9 +55,6 @@ func kvManager(t *testing.T) *Manager {
 	if err := m.CreateKvBucket(ctx, jetstream.KeyValueConfig{Bucket: "cas", History: 5}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.OpenKvBucket(ctx, "cas"); err != nil {
-		t.Fatal(err)
-	}
 	return m
 }
 
@@ -66,7 +63,7 @@ func rev(n uint64) *uint64 { return &n }
 // put asserts a write succeeds and returns the revision it produced.
 func put(t *testing.T, m *Manager, key, value string, last *uint64) uint64 {
 	t.Helper()
-	r, err := m.KvPut(context.Background(), key, []byte(value), last)
+	r, err := m.KvPut(context.Background(), "cas", key, []byte(value), last)
 	if err != nil {
 		t.Fatalf("put %q: %v", value, err)
 	}
@@ -76,7 +73,7 @@ func put(t *testing.T, m *Manager, key, value string, last *uint64) uint64 {
 // conflict asserts a write is refused as a conflict and returns its detail.
 func conflict(t *testing.T, m *Manager, key, value string, last *uint64) *KvConflictError {
 	t.Helper()
-	_, err := m.KvPut(context.Background(), key, []byte(value), last)
+	_, err := m.KvPut(context.Background(), "cas", key, []byte(value), last)
 	var c *KvConflictError
 	if !errors.As(err, &c) {
 		t.Fatalf("put %q: want a conflict, got %v", value, err)
@@ -102,7 +99,7 @@ func TestKvPutStaleRevisionIsRefused(t *testing.T) {
 		t.Errorf("overwrite revision %d, want past %d", r3, r2)
 	}
 
-	e, err := m.KvGet(context.Background(), "k")
+	e, err := m.KvGet(context.Background(), "cas", "k")
 	if err != nil || e == nil || string(e.Value) != "overwrite" {
 		t.Fatalf("value after overwrite = %v, %v", e, err)
 	}
@@ -133,7 +130,7 @@ func TestKvPutAfterDelete(t *testing.T) {
 	ctx := context.Background()
 
 	r1 := put(t, m, "k", "one", rev(0))
-	if err := m.KvDelete(ctx, "k"); err != nil {
+	if err := m.KvDelete(ctx, "cas", "k"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -144,7 +141,7 @@ func TestKvPutAfterDelete(t *testing.T) {
 
 	put(t, m, "k", "recreated", rev(c.Current))
 
-	e, err := m.KvGet(ctx, "k")
+	e, err := m.KvGet(ctx, "cas", "k")
 	if err != nil || e == nil || string(e.Value) != "recreated" {
 		t.Fatalf("value after recreate = %v, %v", e, err)
 	}
@@ -157,7 +154,7 @@ func TestKvPutAfterPurge(t *testing.T) {
 	ctx := context.Background()
 
 	r1 := put(t, m, "k", "one", rev(0))
-	if err := m.KvPurge(ctx, "k"); err != nil {
+	if err := m.KvPurge(ctx, "cas", "k"); err != nil {
 		t.Fatal(err)
 	}
 

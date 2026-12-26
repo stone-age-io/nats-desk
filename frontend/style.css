@@ -1153,6 +1153,10 @@ button.disclosure.sm {
   color: var(--text); word-break: break-all;
   border-left: 3px solid transparent;
 }
+/* A bucket can hold thousands of keys. Skipping the rows that are off screen
+   took filling the list with 2500 of them from a 1s freeze to 70ms. The height
+   is a guess for rows not drawn yet; `auto` uses the real one once known. */
+#kvKeyList .list-row { content-visibility: auto; contain-intrinsic-size: auto 32px; }
 .list-row:hover { background: var(--border-soft); color: #fff; }
 .list-row.active {
   background: rgba(88,166,255,0.12);

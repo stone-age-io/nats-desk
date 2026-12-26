@@ -9,9 +9,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-// ErrNoBucket is returned when a key operation runs with no bucket open.
-var ErrNoBucket = errors.New("no bucket open")
-
 // js returns a JetStream handle, created once per connection.
 func (m *Manager) js() (jetstream.JetStream, error) {
 	nc, err := m.conn()
@@ -36,13 +33,37 @@ func (m *Manager) js() (jetstream.JetStream, error) {
 	return j, nil
 }
 
-func (m *Manager) kvHandle() (jetstream.KeyValue, error) {
+// kvHandle returns a bucket's handle, looking the bucket up the first time.
+func (m *Manager) kvHandle(ctx context.Context, bucket string) (jetstream.KeyValue, error) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.kv == nil {
-		return nil, ErrNoBucket
+	kv := m.kvBuckets[bucket]
+	m.mu.RUnlock()
+	if kv != nil {
+		return kv, nil
 	}
-	return m.kv, nil
+	return m.lookupKv(ctx, bucket)
+}
+
+func (m *Manager) lookupKv(ctx context.Context, bucket string) (jetstream.KeyValue, error) {
+	j, err := m.js()
+	if err != nil {
+		return nil, err
+	}
+	kv, err := j.KeyValue(ctx, bucket)
+	if err != nil {
+		if errors.Is(err, jetstream.ErrBucketNotFound) {
+			return nil, fmt.Errorf("bucket %q not found", bucket)
+		}
+		return nil, fmt.Errorf("failed to open bucket %q: %w", bucket, err)
+	}
+	m.mu.Lock()
+	// Not if the connection was replaced meanwhile: the handle is bound to
+	// the one it was looked up on.
+	if m.jsHandle == j {
+		m.kvBuckets[bucket] = kv
+	}
+	m.mu.Unlock()
+	return kv, nil
 }
 
 // ============================================================================
@@ -96,33 +117,21 @@ func (m *Manager) UpdateKvBucket(ctx context.Context, cfg jetstream.KeyValueConf
 	return nil
 }
 
+// OpenKvBucket checks that a bucket exists. It selects nothing, because other
+// windows share this Manager. It always asks the server, so a bucket that was
+// deleted and made again gets a fresh handle.
 func (m *Manager) OpenKvBucket(ctx context.Context, bucket string) error {
-	j, err := m.js()
-	if err != nil {
-		return err
-	}
-	kv, err := j.KeyValue(ctx, bucket)
-	if err != nil {
-		if errors.Is(err, jetstream.ErrBucketNotFound) {
-			return fmt.Errorf("bucket %q not found", bucket)
-		}
-		return fmt.Errorf("failed to open bucket %q: %w", bucket, err)
-	}
-
-	m.stopKvWatcher()
-	m.mu.Lock()
-	m.kv = kv
-	m.mu.Unlock()
-	return nil
+	_, err := m.lookupKv(ctx, bucket)
+	return err
 }
 
-// KvStatus reports the open bucket's configuration and size.
+// KvStatus reports a bucket's configuration and size.
 //
 // The shape is the server's own KeyValueConfig field names plus a few
 // read-only counters, so what the JSON editor shows is what the server
 // actually stores - not a translation the UI invented.
-func (m *Manager) KvStatus(ctx context.Context) (map[string]any, error) {
-	kv, err := m.kvHandle()
+func (m *Manager) KvStatus(ctx context.Context, bucket string) (map[string]any, error) {
+	kv, err := m.kvHandle(ctx, bucket)
 	if err != nil {
 		return nil, err
 	}
@@ -161,11 +170,9 @@ func (m *Manager) DestroyKvBucket(ctx context.Context, bucket string) error {
 	// Drop a handle to the bucket we just destroyed rather than leaving a
 	// stale one that fails confusingly on the next key operation.
 	m.mu.Lock()
-	if m.kv != nil && m.kv.Bucket() == bucket {
-		m.kv = nil
-	}
+	delete(m.kvBuckets, bucket)
 	m.mu.Unlock()
-	m.stopKvWatcher()
+	m.stopKvWatches(bucket)
 	return nil
 }
 
@@ -173,40 +180,69 @@ func (m *Manager) DestroyKvBucket(ctx context.Context, bucket string) error {
 // WATCH
 // ============================================================================
 
-// StopKvWatcher lets the UI release the watcher when it leaves the KV tab.
-func (m *Manager) StopKvWatcher() { m.stopKvWatcher() }
+type kvWatch struct {
+	bucket  string
+	watcher jetstream.KeyWatcher
+}
 
-func (m *Manager) stopKvWatcher() {
+// StopKvWatch ends one watch. An ID that is not running is not an error: the
+// bucket or the connection may have gone first.
+func (m *Manager) StopKvWatch(id uint64) {
 	m.mu.Lock()
-	w := m.kvWatcher
-	m.kvWatcher = nil
+	w, ok := m.kvWatches[id]
+	delete(m.kvWatches, id)
 	m.mu.Unlock()
-	if w != nil {
-		_ = w.Stop()
+	if ok {
+		_ = w.watcher.Stop()
 	}
 }
 
-// WatchKvBucket streams key changes to the sink until the bucket changes or
-// the connection drops.
-func (m *Manager) WatchKvBucket(ctx context.Context) error {
-	kv, err := m.kvHandle()
-	if err != nil {
-		return err
+// stopKvWatches ends every watch on a bucket, or on all of them for "".
+func (m *Manager) stopKvWatches(bucket string) {
+	m.mu.RLock()
+	var ids []uint64
+	for id, w := range m.kvWatches {
+		if bucket == "" || w.bucket == bucket {
+			ids = append(ids, id)
+		}
 	}
-	m.stopKvWatcher()
+	m.mu.RUnlock()
+	for _, id := range ids {
+		m.StopKvWatch(id)
+	}
+}
+
+// WatchKvBucket streams a bucket's key changes to the sink until StopKvWatch
+// is called with the ID it returns, or the connection drops.
+//
+// Each window starts its own, even on the same bucket, because the replay of
+// existing keys is what fills that window's list. Every window hears every
+// watch; one that already has the key ignores it.
+func (m *Manager) WatchKvBucket(ctx context.Context, bucket string) (uint64, error) {
+	kv, err := m.kvHandle(ctx, bucket)
+	if err != nil {
+		return 0, err
+	}
 
 	// context.Background, not the request context: the watcher outlives the
 	// HTTP request that started it.
-	w, err := kv.WatchAll(context.Background())
+	//
+	// MetaOnly because the key list only needs names and operations. Without
+	// it the replay downloads every value in the bucket to throw it away.
+	w, err := kv.WatchAll(context.Background(), jetstream.MetaOnly())
 	if err != nil {
-		return fmt.Errorf("failed to watch bucket: %w", err)
+		return 0, fmt.Errorf("failed to watch bucket: %w", err)
 	}
 
 	m.mu.Lock()
-	m.kvWatcher = w
+	m.nextWatch++
+	id := m.nextWatch
+	m.kvWatches[id] = kvWatch{bucket: bucket, watcher: w}
 	m.mu.Unlock()
 
 	go func() {
+		// The channel also closes when the connection does
+		defer m.StopKvWatch(id)
 		for e := range w.Updates() {
 			// WatchAll sends a nil once the initial replay is done; it marks
 			// the boundary between existing keys and live changes, and is not
@@ -214,10 +250,10 @@ func (m *Manager) WatchKvBucket(ctx context.Context) error {
 			if e == nil {
 				continue
 			}
-			m.sink.KvChange(e.Key(), kvOpName(e.Operation()))
+			m.sink.KvChange(e.Bucket(), e.Key(), kvOpName(e.Operation()))
 		}
 	}()
-	return nil
+	return id, nil
 }
 
 // kvOpName returns the operation as it appears on the wire.
@@ -250,23 +286,8 @@ type KvEntry struct {
 	Operation string    `json:"operation"`
 }
 
-func (m *Manager) KvKeys(ctx context.Context) ([]string, error) {
-	kv, err := m.kvHandle()
-	if err != nil {
-		return nil, err
-	}
-	keys, err := kv.Keys(ctx)
-	if err != nil {
-		if errors.Is(err, jetstream.ErrNoKeysFound) {
-			return []string{}, nil
-		}
-		return nil, fmt.Errorf("failed to list keys: %w", err)
-	}
-	return keys, nil
-}
-
-func (m *Manager) KvGet(ctx context.Context, key string) (*KvEntry, error) {
-	kv, err := m.kvHandle()
+func (m *Manager) KvGet(ctx context.Context, bucket, key string) (*KvEntry, error) {
+	kv, err := m.kvHandle(ctx, bucket)
 	if err != nil {
 		return nil, err
 	}
@@ -286,8 +307,8 @@ func (m *Manager) KvGet(ctx context.Context, key string) (*KvEntry, error) {
 	}, nil
 }
 
-func (m *Manager) KvHistory(ctx context.Context, key string) ([]*KvEntry, error) {
-	kv, err := m.kvHandle()
+func (m *Manager) KvHistory(ctx context.Context, bucket, key string) ([]*KvEntry, error) {
+	kv, err := m.kvHandle(ctx, bucket)
 	if err != nil {
 		return nil, err
 	}
@@ -349,8 +370,8 @@ func (e *KvConflictError) Error() string {
 //
 // Both refusals come back as *KvConflictError carrying the revision the key
 // is at now, so the caller can offer to overwrite that one specifically.
-func (m *Manager) KvPut(ctx context.Context, key string, value []byte, last *uint64) (uint64, error) {
-	kv, err := m.kvHandle()
+func (m *Manager) KvPut(ctx context.Context, bucket, key string, value []byte, last *uint64) (uint64, error) {
+	kv, err := m.kvHandle(ctx, bucket)
 	if err != nil {
 		return 0, err
 	}
@@ -382,8 +403,8 @@ func (m *Manager) KvPut(ctx context.Context, key string, value []byte, last *uin
 	return 0, fmt.Errorf("failed to put key %q: %w", key, err)
 }
 
-func (m *Manager) KvDelete(ctx context.Context, key string) error {
-	kv, err := m.kvHandle()
+func (m *Manager) KvDelete(ctx context.Context, bucket, key string) error {
+	kv, err := m.kvHandle(ctx, bucket)
 	if err != nil {
 		return err
 	}
@@ -395,8 +416,8 @@ func (m *Manager) KvDelete(ctx context.Context, key string) error {
 
 // KvPurge removes the key and its revision history. Delete only writes a
 // tombstone and leaves history in place.
-func (m *Manager) KvPurge(ctx context.Context, key string) error {
-	kv, err := m.kvHandle()
+func (m *Manager) KvPurge(ctx context.Context, bucket, key string) error {
+	kv, err := m.kvHandle(ctx, bucket)
 	if err != nil {
 		return err
 	}

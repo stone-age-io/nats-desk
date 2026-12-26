@@ -2,6 +2,8 @@ package ws
 
 import (
 	"encoding/json"
+	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -69,5 +71,48 @@ func TestQueueDropsOldestAndCounts(t *testing.T) {
 	batch, dropped = c.take()
 	if batch != nil || dropped != 0 {
 		t.Errorf("take() after drain = (%v, %d), want (nil, 0)", batch, dropped)
+	}
+}
+
+// Opening a bucket replays every key at once. Key changes used to go through
+// the 64-frame control channel, which dropped what did not fit, and a bucket
+// of 2500 keys listed 973 of them.
+func TestKvChangesAreNeverDropped(t *testing.T) {
+	h := NewHub(nil)
+	c := &client{ctrl: make(chan []byte, ctrlBuffer)}
+	h.clients[c] = struct{}{}
+
+	const total = 5000
+	for i := 0; i < total; i++ {
+		h.KvChange("policy", strconv.Itoa(i), "PUT")
+	}
+	got := c.takeKv()
+	if len(got) != total {
+		t.Fatalf("kept %d changes, want %d", len(got), total)
+	}
+	for i, ch := range got {
+		if ch.Key != strconv.Itoa(i) {
+			t.Fatalf("change %d is for key %s: the replay order was lost", i, ch.Key)
+		}
+	}
+	if left := c.takeKv(); len(left) != 0 {
+		t.Errorf("%d changes left after a take, want none", len(left))
+	}
+}
+
+// Only a key's latest operation matters to a list of names, so a key written
+// in a loop must not grow the batch. The same key in another bucket is a
+// different key.
+func TestKvChangesCollapsePerKey(t *testing.T) {
+	c := &client{}
+	for i := 0; i < 1000; i++ {
+		c.queueKv(kvChange{"a", "busy", "PUT"})
+	}
+	c.queueKv(kvChange{"b", "busy", "PUT"})
+	c.queueKv(kvChange{"a", "busy", "DEL"})
+
+	want := []kvChange{{"a", "busy", "DEL"}, {"b", "busy", "PUT"}}
+	if got := c.takeKv(); !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

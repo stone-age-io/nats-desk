@@ -32,7 +32,7 @@ type Sink interface {
 	Message(subID uint64, subject, reply string, data []byte, headers nats.Header)
 	Status(state string, err error)
 	Stats(rttMillis float64)
-	KvChange(key, operation string)
+	KvChange(bucket, key, operation string)
 	TailMessage(msg TailMsg)
 
 	// GatherReply is one reply to a RequestAll, handed on the moment it
@@ -66,16 +66,25 @@ type Manager struct {
 	nextSubID uint64
 	stopStats chan struct{}
 
-	// JetStream state. One connection has at most one open KV bucket and one
-	// live stream tail, matching what the UI can show at once.
+	// JetStream state. Every window shares this connection, so there is no
+	// "open bucket" here: a key operation names its bucket, and kvBuckets only
+	// saves looking the bucket up again each time. kvWatches is keyed by an ID
+	// handed to whoever started the watch, and that ID is never reused, so a
+	// late stop cannot end somebody else's.
 	jsHandle  jetstream.JetStream
-	kv        jetstream.KeyValue
-	kvWatcher jetstream.KeyWatcher
+	kvBuckets map[string]jetstream.KeyValue
+	kvWatches map[uint64]kvWatch
+	nextWatch uint64
 	tail      jetstream.ConsumeContext
 }
 
 func New(sink Sink) *Manager {
-	return &Manager{sink: sink, subs: map[uint64]*subscription{}}
+	return &Manager{
+		sink:      sink,
+		subs:      map[uint64]*subscription{},
+		kvBuckets: map[string]jetstream.KeyValue{},
+		kvWatches: map[uint64]kvWatch{},
+	}
 }
 
 // AuthOptions mirrors what the connection form collects.
@@ -208,7 +217,7 @@ func friendlyConnectError(err error) error {
 }
 
 func (m *Manager) Disconnect() {
-	m.stopKvWatcher()
+	m.stopKvWatches("")
 	m.StopStreamTail()
 
 	m.mu.Lock()
@@ -218,7 +227,7 @@ func (m *Manager) Disconnect() {
 	m.stopStats = nil
 	m.subs = map[uint64]*subscription{}
 	m.jsHandle = nil
-	m.kv = nil
+	m.kvBuckets = map[string]jetstream.KeyValue{}
 	m.mu.Unlock()
 
 	if stop != nil {

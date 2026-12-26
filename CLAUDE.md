@@ -799,7 +799,42 @@ every existing key the instant it opens, and that replay is the *only* thing
 that populates the key list. Opening the bucket and starting the watch were
 originally one endpoint, so the whole replay landed before the browser had
 registered its handler and the list came up empty. `POST /api/kv/open` and
-`POST /api/kv/watch` are separate for that reason - do not recombine them.
+`POST /api/kv/buckets/{bucket}/watch` are separate for that reason - do not recombine them.
+
+**Key changes are batched but never dropped, and carry no values.** They used
+to take the control path one frame at a time. Its channel holds 64 frames, so
+opening a 2500 key bucket on a local server listed 973 keys and said nothing
+(measured). `client.queueKv` in `internal/ws/hub.go` keeps every key and
+flushes with the 50ms tick; a key that changes twice in a window is one entry,
+so a busy key cannot grow the batch. Details:
+
+- The watch is `MetaOnly`. The list needs names and operations, and the
+  replay otherwise downloads every value in the bucket. The delete marker is a
+  header, so it still arrives.
+- Each change names its bucket and the page ignores another bucket's, because
+  a batch can be flushed after the user has switched.
+- `filterList` reads `textContent`, never `innerText`. `innerText` forces a
+  layout, and hiding the previous row has just invalidated it, so one keystroke
+  over 2500 keys took 35 seconds.
+- Key rows are `content-visibility: auto`, which is what makes a plain list
+  good enough here. No virtual scrolling is needed at this size.
+
+**Every key operation names its bucket; the backend has no open bucket.** It
+used to have one, and every window shares the backend. A second window opening
+another bucket sent the first window's next Put there, and clicking quickly
+through three buckets in one window did the same over a 20ms link: 1000 writes
+made with one bucket on screen landed in another (measured). Do not bring back
+a "current bucket" on the Go side. Details:
+
+- `Manager.kvBuckets` is only a cache of handles, saving a lookup per call.
+- Each window starts its own watch and stops it by ID, on switch and on
+  `pagehide`. One watch per connection meant a second window froze the first
+  one's key list while it still said "Watching".
+- Switches are still queued in the page (`kvSwitch`), because a page keeps one
+  watch and two opens in flight could stop the wrong one.
+- A key's value or history that arrives after another key or bucket was picked
+  is dropped (`kvLoadSeq`), or the editor would show a value under a name that
+  is not its own.
 
 **`IgnoreDeletes` would break the key list.** The UI removes rows on DEL and
 PURGE, so those events have to arrive.
@@ -1010,6 +1045,8 @@ not provide. Use `make test-race` where a toolchain exists.
 
 Coverage is currently thin and concentrated on the logic that is easy to get
 silently wrong: the subject filter rules, the KV operation mapping, KV write conflicts,
+key changes never being dropped on the way to the browser, one window's
+bucket never redirecting another's writes or ending its watch,
 request scatter-gather, dropping a replaced connection's status reports, the
 batching/drop accounting, the context editor's round-trip fidelity, creating
 a context (where its creds land, never overwriting, cleaning up), the
@@ -1025,8 +1062,8 @@ layers are covered by driving the real UI against a real server, not by unit
 tests.
 
 `internal/services` is the exception, and so are `internal/natsconn`'s
-`kv_cas_test.go` and `request_test.go`: they start a real `nats-server` in the
-test process (loopback, random port; JetStream in a temp dir for the KV
+`kv_*_test.go` (all but `kv_test.go`) and `request_test.go`: they start a real
+`nats-server` in the test process (loopback, random port; JetStream in a temp dir for the KV
 tests). The KV tests pin down which error a stale revision produces and what
 a tombstone does to a create-only write. The request tests pin down that a
 gather hands each reply on as it arrives yet still waits for a slow

@@ -50,6 +50,11 @@ type client struct {
 	pending [][]byte
 	dropped uint64
 
+	// Key changes waiting for the next flush, and where each key is in them.
+	// See queueKv.
+	kv      []kvChange
+	kvIndex map[kvKey]int
+
 	// Status, stats and drop reports are rare and must not be dropped, so
 	// they bypass the batching path entirely.
 	ctrl chan []byte
@@ -85,6 +90,43 @@ func (c *client) take() ([][]byte, uint64) {
 	batch, dropped := c.pending, c.dropped
 	c.pending, c.dropped = nil, 0
 	return batch, dropped
+}
+
+type kvKey struct{ bucket, key string }
+
+type kvChange struct {
+	Bucket    string `json:"bucket"`
+	Key       string `json:"key"`
+	Operation string `json:"operation"`
+}
+
+// queueKv holds a key change for the next flush. Nothing is dropped: opening a
+// bucket replays every key it has, and a dropped one is a key missing from the
+// list with nothing to say so. A key that changes again before the flush only
+// has its operation replaced, so a busy key costs one entry per window and the
+// batch cannot outgrow the number of keys.
+func (c *client) queueKv(ch kvChange) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k := kvKey{ch.Bucket, ch.Key}
+	if i, ok := c.kvIndex[k]; ok {
+		c.kv[i] = ch
+		return
+	}
+	if c.kvIndex == nil {
+		c.kvIndex = map[kvKey]int{}
+	}
+	c.kvIndex[k] = len(c.kv)
+	c.kv = append(c.kv, ch)
+}
+
+// takeKv swaps out the waiting key changes.
+func (c *client) takeKv() []kvChange {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.kv
+	c.kv, c.kvIndex = nil, nil
+	return out
 }
 
 type Hub struct {
@@ -184,6 +226,12 @@ func (h *Hub) writePump(ctx context.Context, c *client) {
 				return
 			}
 		case <-ticker.C:
+			if changes := c.takeKv(); len(changes) > 0 {
+				b, _ := json.Marshal(map[string]any{"type": "kv", "changes": changes})
+				if !write(b) {
+					return
+				}
+			}
 			batch, dropped := c.take()
 			if len(batch) == 0 && dropped == 0 {
 				continue
@@ -291,14 +339,16 @@ func (h *Hub) Stats(rttMillis float64) {
 	}{Type: "stats", RTT: rttMillis})
 }
 
-// KvChange goes down the control path: key edits are rare and a dropped one
-// would leave the key list quietly out of date.
-func (h *Hub) KvChange(key, operation string) {
-	h.sendCtrl(struct {
-		Type      string `json:"type"`
-		Key       string `json:"key"`
-		Operation string `json:"operation"`
-	}{Type: "kv", Key: key, Operation: operation})
+// KvChange has a path of its own, batched but never dropped. It used to take
+// the control path, on the reasoning that key edits are rare. Opening a bucket
+// is not: it replays every key at once, the control channel holds 64 frames,
+// and a bucket of 2500 keys listed 973 of them.
+func (h *Hub) KvChange(bucket, key, operation string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		c.queueKv(kvChange{Bucket: bucket, Key: key, Operation: operation})
+	}
 }
 
 // MonitorServers pushes the cluster grid. Control path: a server heartbeats

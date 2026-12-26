@@ -115,6 +115,7 @@ const gatherHandlers = new Map(); // requestAll gather id -> onReply
 let statusHandler = null;
 let statsHandler = null;
 let kvWatchHandler = null;
+let kvWatchId = null;
 let tailHandler = null;
 let droppedHandler = null;
 let backendHandlers = {};
@@ -286,7 +287,9 @@ function dispatch(frame) {
       if (statsHandler) statsHandler({ rtt: frame.rtt });
       break;
     case "kv":
-      if (kvWatchHandler) kvWatchHandler(frame.key, frame.operation);
+      if (kvWatchHandler) {
+        for (const c of frame.changes) kvWatchHandler(c.bucket, c.key, c.operation);
+      }
       break;
     case "monitor_servers":
       if (monitorHandlers.onServers) monitorHandlers.onServers(frame.servers || []);
@@ -363,6 +366,7 @@ export async function attachToNats(onStatusChange, onStats) {
 export async function disconnect() {
   subHandlers.clear();
   kvWatchHandler = null;
+  kvWatchId = null;
   tailHandler = null;
   connected = false;
   serverInfo = null;
@@ -440,6 +444,9 @@ window.addEventListener("pagehide", (e) => {
   if (e.persisted) return;
   for (const id of subHandlers.keys()) {
     fetch(`/api/sub/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+  }
+  if (kvWatchId != null) {
+    fetch(`/api/kv/watch/${kvWatchId}`, { method: "DELETE", keepalive: true }).catch(() => {});
   }
 });
 
@@ -546,6 +553,11 @@ function keyPath(key) {
   return String(key).split("/").map(encodeURIComponent).join("/");
 }
 
+/** Every key call names its bucket: other windows share this backend. */
+function bucketPath(bucket) {
+  return `/api/kv/buckets/${encodeURIComponent(bucket)}`;
+}
+
 export async function getKvBuckets() {
   return await get("/api/kv/buckets");
 }
@@ -559,7 +571,7 @@ export async function updateKvBucket(config) {
 }
 
 export async function destroyKvBucket(bucket) {
-  return await del(`/api/kv/buckets/${encodeURIComponent(bucket)}`);
+  return await del(bucketPath(bucket));
 }
 
 export async function openKvBucket(bucket) {
@@ -567,39 +579,44 @@ export async function openKvBucket(bucket) {
   return await post("/api/kv/open", { bucket });
 }
 
-export async function getKvStatus() {
-  return await get("/api/kv/status");
+export async function getKvStatus(bucket) {
+  return await get(`${bucketPath(bucket)}/status`);
 }
 
 /**
- * Watch the open bucket.
+ * Watch a bucket.
  *
  * The handler is registered before the backend is told to start, because the
  * watcher replays every existing key the instant it opens - that replay is
  * how the key list gets populated at all, so losing it means an empty list.
+ *
+ * The handler is given the bucket each change came from, because changes are
+ * batched and the last of a previous bucket's can arrive after a switch.
  */
-export async function watchKvBucket(onKeyChange) {
+export async function watchKvBucket(bucket, onKeyChange) {
   await connectWs();
   kvWatchHandler = onKeyChange;
-  await post("/api/kv/watch", {});
+  const { id } = await post(`${bucketPath(bucket)}/watch`, {});
+  kvWatchId = id;
   return {
     stop() {
       kvWatchHandler = null;
+      kvWatchId = null;
       // Best effort: if the backend has already dropped the watcher (bucket
       // closed, connection lost) there is nothing left to stop.
-      del("/api/kv/watch").catch(() => {});
+      del(`/api/kv/watch/${id}`).catch(() => {});
     },
   };
 }
 
-export async function getKvValue(key) {
-  const res = await get(`/api/kv/keys/${keyPath(key)}`);
+export async function getKvValue(bucket, key) {
+  const res = await get(`${bucketPath(bucket)}/keys/${keyPath(key)}`);
   if (!res) return null;
   return { value: decodePayload(res.value), revision: res.revision };
 }
 
-export async function getKvHistory(key) {
-  const hist = await get(`/api/kv/history/${keyPath(key)}`);
+export async function getKvHistory(bucket, key) {
+  const hist = await get(`${bucketPath(bucket)}/history/${keyPath(key)}`);
   return (hist || []).map((e) => ({
     revision: e.revision,
     operation: e.operation,
@@ -616,18 +633,18 @@ export async function getKvHistory(key) {
  * it null to write unconditionally. A refusal throws with `err.body.conflict`
  * set and `err.body.revision` holding where the key is now (0 if gone).
  */
-export async function putKvValue(key, value, lastRevision = null) {
+export async function putKvValue(bucket, key, value, lastRevision = null) {
   const body = { value: bytesToB64(encoder.encode(value)) };
   if (lastRevision != null) body.lastRevision = lastRevision;
-  return await call("PUT", `/api/kv/keys/${keyPath(key)}`, body);
+  return await call("PUT", `${bucketPath(bucket)}/keys/${keyPath(key)}`, body);
 }
 
-export async function deleteKvValue(key) {
-  return await del(`/api/kv/keys/${keyPath(key)}`);
+export async function deleteKvValue(bucket, key) {
+  return await del(`${bucketPath(bucket)}/keys/${keyPath(key)}`);
 }
 
-export async function purgeKvValue(key) {
-  return await post(`/api/kv/purge/${keyPath(key)}`, {});
+export async function purgeKvValue(bucket, key) {
+  return await post(`${bucketPath(bucket)}/purge/${keyPath(key)}`, {});
 }
 
 // ============================================================================
