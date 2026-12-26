@@ -2469,7 +2469,7 @@ els.messages.addEventListener("click", (e) => {
 });
 
 els.btnClear.addEventListener("click", () => ui.clearLogs());
-els.logFilter.addEventListener("keyup", (e) => ui.filterLogs(e.target.value));
+els.logFilter.addEventListener("input", (e) => ui.filterLogs(e.target.value));
 els.btnPause.addEventListener("click", ui.toggleLogPause);
 els.btnLogOrder.addEventListener("click", () => {
   const next = !ui.isNewestFirst();
@@ -2603,6 +2603,7 @@ async function selectKvBucket(bucket) {
 
   // A key still loading belongs to the bucket before, so its answer is dropped
   kvLoadSeq++;
+  ui.updateKvCount(0);
   if (els.kvValueHighlighter.textContent === "Loading…") els.kvValueHighlighter.textContent = "";
 
   // Reveal the detail pane so a new key can be typed straight away
@@ -2622,14 +2623,21 @@ async function openAndWatchKv(bucket) {
     await nats.openKvBucket(bucket);
     ui.setKvStatus(`Watching ${bucket}`);
 
-    appState.currentKvWatcher = await nats.watchKvBucket(bucket, (from, key, op) => {
-      if (from !== appState.currentKvBucket) return; // left over from another bucket
-      if (op === "DEL" || op === "PURGE") {
-        ui.removeKvKey(appState.kvKeys.get(key));
-        appState.kvKeys.delete(key);
-      } else if (!appState.kvKeys.has(key)) {
-        appState.kvKeys.set(key, ui.addKvKey(key, (k) => selectKeyWrapper(k)));
+    appState.currentKvWatcher = await nats.watchKvBucket(bucket, (changes) => {
+      const added = [];
+      for (const c of changes) {
+        if (c.bucket !== appState.currentKvBucket) continue; // left over from another bucket
+        if (c.operation === "DEL" || c.operation === "PURGE") {
+          ui.removeKvKey(appState.kvKeys.get(c.key));
+          appState.kvKeys.delete(c.key);
+        } else if (!appState.kvKeys.has(c.key)) {
+          added.push(c.key);
+        }
       }
+      for (const row of ui.addKvKeys(added, (k) => selectKeyWrapper(k))) {
+        appState.kvKeys.set(row.dataset.key, row);
+      }
+      ui.updateKvCount(appState.kvKeys.size);
     });
   } catch (e) {
     console.error("KV bucket open error:", e);
@@ -2653,6 +2661,7 @@ function cleanupKvUi() {
   els.kvDetailView.hidden = true;
   els.kvEmptyState.hidden = false;
   appState.kvKeys.clear();
+  ui.updateKvCount(0);
   appState.kvLoaded = null;
 }
 
@@ -2933,7 +2942,10 @@ els.btnKvPurge.addEventListener("click", handleKvPurge);
 els.kvKeyInput.addEventListener("keyup", (e) => {
   if (e.key === "Enter") handleKvGet();
 });
-els.kvFilter.addEventListener("input", () => ui.filterList(els.kvFilter, els.kvKeyList));
+els.kvFilter.addEventListener("input", () => {
+  ui.filterList(els.kvFilter, els.kvKeyList);
+  ui.updateKvCount(appState.kvKeys.size);
+});
 els.kvBucketFilter.addEventListener("input", () => ui.filterList(els.kvBucketFilter, els.kvBucketList));
 
 // ============================================================================
@@ -2972,9 +2984,10 @@ async function handleStreamEdit() {
     return;
   }
 
+  const name = appState.currentStream;
   try {
-    const info = await nats.getStreamInfo(appState.currentStream);
-    const name = appState.currentStream;
+    const info = await nats.getStreamInfo(name);
+    if (appState.currentStream !== name) return; // picked another meanwhile
     dlg.jsonDialog({
       title: `Edit stream: ${name}`,
       hint: "Some fields are immutable after creation; the server will reject those.",
@@ -3007,8 +3020,15 @@ async function loadStreamsWrapper() {
   }
 }
 
+// Each counts the loads into its part of the pane, so an answer that arrives
+// after something newer was asked for is dropped. It would otherwise show one
+// stream's details while Purge and Delete act on another.
+let streamLoadSeq = 0;
+let streamViewSeq = 0;
+
 async function selectStreamWrapper(name) {
   stopTailUi();
+  const load = ++streamLoadSeq;
   ui.highlightStream(name);
   appState.currentStream = name;
 
@@ -3019,6 +3039,7 @@ async function selectStreamWrapper(name) {
 
   try {
     const info = await nats.getStreamInfo(name);
+    if (load !== streamLoadSeq || appState.currentStream !== name) return;
     const { config: conf, state } = info;
 
     els.streamNameTitle.textContent = conf.name;
@@ -3043,6 +3064,7 @@ async function selectStreamWrapper(name) {
     // Consumers load automatically - no extra click needed
     handleLoadConsumers();
   } catch (e) {
+    if (load !== streamLoadSeq || appState.currentStream !== name) return;
     console.error("Stream select error:", e);
     els.streamEmptyState.hidden = false;
     ui.showToast(`Error loading stream info: ${e.message}`, "error");
@@ -3052,6 +3074,7 @@ async function selectStreamWrapper(name) {
 async function handleStreamViewMessages() {
   if (!appState.currentStream) return;
   stopTailUi();
+  const view = streamViewSeq;
 
   const start = parseInt(els.msgStartSeq.value, 10) || 0;
   const end = parseInt(els.msgEndSeq.value, 10) || 0;
@@ -3069,11 +3092,13 @@ async function handleStreamViewMessages() {
     const msgs = await nats.getStreamMessageRange(
       appState.currentStream, start, end, subjectFilter, MAX_STREAM_MSG_FETCH
     );
+    if (view !== streamViewSeq) return;
     ui.renderStreamMessages(msgs);
     if (els.streamMsgFilter.value) {
       ui.filterList(els.streamMsgFilter, els.streamMsgContainer, ".stream-msg-entry");
     }
   } catch (e) {
+    if (view !== streamViewSeq) return;
     console.error("Stream messages error:", e);
     ui.setEmpty(els.streamMsgContainer, e.message, true);
     ui.showToast(e.message, "error");
@@ -3082,12 +3107,25 @@ async function handleStreamViewMessages() {
   }
 }
 
-/** Reset the tail button/state without touching the message container. */
+/**
+ * Reset the tail button/state without touching the message container. Called
+ * before anything else fills that container, so a load still under way there
+ * is dropped too.
+ */
 function stopTailUi() {
+  streamViewSeq++;
   nats.stopStreamTail();
   appState.isTailing = false;
   els.btnStreamTail.textContent = "▶ Tail";
   els.btnStreamTail.classList.remove("paused");
+}
+
+function showTailing() {
+  streamViewSeq++; // a load still under way must not land on top of the tail
+  appState.isTailing = true;
+  els.btnStreamTail.textContent = "⏹ Stop";
+  els.btnStreamTail.classList.add("paused");
+  ui.showTailPlaceholder();
 }
 
 async function handleStreamTailToggle() {
@@ -3100,19 +3138,20 @@ async function handleStreamTailToggle() {
   }
 
   const subjectFilter = els.msgSubjectFilter.value.trim();
+  const stream = appState.currentStream;
 
   try {
-    await nats.startStreamTail(appState.currentStream, subjectFilter, (m) => {
+    const started = await nats.startStreamTail(stream, subjectFilter, (m) => {
+      // The first can beat the call that starts the tail
+      if (!appState.isTailing) showTailing();
       ui.appendStreamTailMessage(m);
       if (els.streamMsgFilter.value) {
         ui.filterList(els.streamMsgFilter, els.streamMsgContainer, ".stream-msg-entry");
       }
     });
-    appState.isTailing = true;
-    els.btnStreamTail.textContent = "⏹ Stop";
-    els.btnStreamTail.classList.add("paused");
-    ui.showTailPlaceholder();
-    ui.showToast(`Tailing ${appState.currentStream}${subjectFilter ? ` (${subjectFilter})` : ""}…`, "success");
+    if (!started) return;
+    if (!appState.isTailing) showTailing();
+    ui.showToast(`Tailing ${stream}${subjectFilter ? ` (${subjectFilter})` : ""}…`, "success");
   } catch (e) {
     console.error("Stream tail error:", e);
     ui.showToast(e.message, "error");
@@ -3127,14 +3166,17 @@ function handleStreamClearMessages() {
 
 async function handleLoadConsumers() {
   if (!appState.currentStream) return;
+  const stream = appState.currentStream;
 
   els.btnLoadConsumers.disabled = true;
   ui.setEmpty(els.consumerList, "Loading…");
 
   try {
-    const consumers = await nats.getConsumers(appState.currentStream);
+    const consumers = await nats.getConsumers(stream);
+    if (appState.currentStream !== stream) return;
     ui.renderStreamConsumers(consumers);
   } catch (e) {
+    if (appState.currentStream !== stream) return;
     console.error("Load consumers error:", e);
     ui.setEmpty(els.consumerList, e.message, true);
     ui.showToast(e.message, "error");
@@ -3158,7 +3200,7 @@ async function handleStreamPurge() {
   try {
     await nats.purgeStream(name);
     ui.showToast(`Stream '${name}' purged`, "success");
-    selectStreamWrapper(name);
+    if (appState.currentStream === name) selectStreamWrapper(name);
   } catch (e) {
     console.error("Stream purge error:", e);
     ui.showToast(e.message, "error");
@@ -3181,9 +3223,11 @@ async function handleStreamDelete() {
     stopTailUi();
     await nats.deleteStream(name);
     ui.showToast(`Stream '${name}' deleted`, "success");
-    appState.currentStream = null;
-    els.streamDetailView.hidden = true;
-    els.streamEmptyState.hidden = false;
+    if (appState.currentStream === name) {
+      appState.currentStream = null;
+      els.streamDetailView.hidden = true;
+      els.streamEmptyState.hidden = false;
+    }
     loadStreamsWrapper();
   } catch (e) {
     console.error("Stream delete error:", e);
@@ -3250,17 +3294,18 @@ async function handleConsumerEdit(consumerName) {
 
 async function handleConsumerDelete(consumerName) {
   if (!appState.currentStream) return;
+  const stream = appState.currentStream;
 
   const ok = await dlg.confirmDialog({
     title: "Delete consumer",
-    message: `Delete consumer '${consumerName}' from stream '${appState.currentStream}'?`,
+    message: `Delete consumer '${consumerName}' from stream '${stream}'?`,
     confirmLabel: "Delete consumer",
     danger: true,
   });
   if (!ok) return;
 
   try {
-    await nats.deleteConsumer(appState.currentStream, consumerName);
+    await nats.deleteConsumer(stream, consumerName);
     ui.showToast(`Consumer '${consumerName}' deleted`, "success");
     handleLoadConsumers();
   } catch (e) {
@@ -3293,8 +3338,8 @@ els.btnLoadConsumers.addEventListener("click", handleLoadConsumers);
 els.btnConsumerCreate.addEventListener("click", handleConsumerCreate);
 els.btnStreamPurge.addEventListener("click", handleStreamPurge);
 els.btnStreamDelete.addEventListener("click", handleStreamDelete);
-els.streamFilter.addEventListener("keyup", () => ui.filterList(els.streamFilter, els.streamList));
-els.streamMsgFilter.addEventListener("keyup", () =>
+els.streamFilter.addEventListener("input", () => ui.filterList(els.streamFilter, els.streamList));
+els.streamMsgFilter.addEventListener("input", () =>
   ui.filterList(els.streamMsgFilter, els.streamMsgContainer, ".stream-msg-entry")
 );
 
@@ -3555,7 +3600,7 @@ els.btnSvcStats.addEventListener("click", () => refreshServiceStats());
 els.btnSvcSend.addEventListener("click", handleServiceSend);
 els.btnSvcFormat.addEventListener("click", () => formatInto(els.svcReqPayload));
 els.btnSvcToComposer.addEventListener("click", handleServiceToComposer);
-els.svcFilter.addEventListener("keyup", () => ui.filterList(els.svcFilter, els.svcList));
+els.svcFilter.addEventListener("input", () => ui.filterList(els.svcFilter, els.svcList));
 els.svcReqSubject.addEventListener("input", updateServiceReqHint);
 els.svcReqPayload.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") handleServiceSend();

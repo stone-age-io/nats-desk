@@ -166,6 +166,7 @@ export const els = {
   // --- KV: keys -------------------------------------------------------------
   kvKeyList: $("kvKeyList"),
   kvFilter: $("kvFilter"),
+  kvKeyCount: $("kvKeyCount"),
 
   // --- KV: detail -----------------------------------------------------------
   kvEmptyState: $("kvEmptyState"),

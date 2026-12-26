@@ -403,10 +403,12 @@ func (h *Hub) GatherReply(gatherID, subject string, data []byte, headers nats.He
 }
 
 // TailMessage takes the batched path: tailing a busy stream is as much of a
-// firehose as a wildcard subscription.
+// firehose as a wildcard subscription. Every window gets the frame; only the
+// one holding this tail's ID shows it.
 func (h *Hub) TailMessage(m natsconn.TailMsg) {
 	h.queueMsg(struct {
 		Type    string              `json:"type"`
+		ID      string              `json:"id"`
 		Seq     uint64              `json:"seq"`
 		Subject string              `json:"subject"`
 		Data    string              `json:"data"`
@@ -414,6 +416,7 @@ func (h *Hub) TailMessage(m natsconn.TailMsg) {
 		Headers map[string][]string `json:"headers,omitempty"`
 	}{
 		Type:    "tail",
+		ID:      m.TailID,
 		Seq:     m.Seq,
 		Subject: m.Subject,
 		Data:    base64.StdEncoding.EncodeToString(m.Data),

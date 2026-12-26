@@ -1153,6 +1153,16 @@ button.disclosure.sm {
   color: var(--text); word-break: break-all;
   border-left: 3px solid transparent;
 }
+.list-count {
+  padding: 3px 10px; flex-shrink: 0;
+  font-size: 0.7rem; color: var(--muted);
+  border-bottom: 1px solid var(--border-soft);
+}
+#kvKeyList.no-matches::before {
+  content: "No keys match the filter"; display: block;
+  color: var(--muted-dim); font-style: italic;
+  padding: var(--s5) var(--s4); text-align: center; font-size: 0.82rem;
+}
 /* A bucket can hold thousands of keys. Skipping the rows that are off screen
    took filling the list with 2500 of them from a 1s freeze to 70ms. The height
    is a guess for rows not drawn yet; `auto` uses the real one once known. */

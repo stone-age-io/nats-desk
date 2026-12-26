@@ -43,6 +43,7 @@ type Sink interface {
 
 // TailMsg is one message from a live stream tail.
 type TailMsg struct {
+	TailID  string      `json:"id"`
 	Seq     uint64      `json:"seq"`
 	Subject string      `json:"subject"`
 	Data    []byte      `json:"-"`
@@ -75,7 +76,9 @@ type Manager struct {
 	kvBuckets map[string]jetstream.KeyValue
 	kvWatches map[uint64]kvWatch
 	nextWatch uint64
-	tail      jetstream.ConsumeContext
+	// Live stream tails, one per window that wants one, under the ID that
+	// window made up.
+	tails map[string]jetstream.ConsumeContext
 }
 
 func New(sink Sink) *Manager {
@@ -84,6 +87,7 @@ func New(sink Sink) *Manager {
 		subs:      map[uint64]*subscription{},
 		kvBuckets: map[string]jetstream.KeyValue{},
 		kvWatches: map[uint64]kvWatch{},
+		tails:     map[string]jetstream.ConsumeContext{},
 	}
 }
 
@@ -218,7 +222,7 @@ func friendlyConnectError(err error) error {
 
 func (m *Manager) Disconnect() {
 	m.stopKvWatches("")
-	m.StopStreamTail()
+	m.stopAllTails()
 
 	m.mu.Lock()
 	nc := m.nc

@@ -308,20 +308,43 @@ export function highlightBucket(bucket) {
 }
 
 /**
- * Add a key's row and return it. The caller keeps the row and checks for
- * duplicates: looking either up in the DOM for each key of a big bucket scans
- * the whole list every time.
+ * Add rows for new keys, in name order, and return them. The caller keeps the
+ * rows and checks for duplicates: looking either up in the DOM for each key of
+ * a big bucket scans the whole list every time.
+ *
+ * The list is always sorted, so sorting the new keys and walking it once puts
+ * a whole batch in place. Plain string order, not localeCompare, which ignores
+ * punctuation and would mix the branches of a dotted name together.
  */
-export function addKvKey(key, onSelect) {
+export function addKvKeys(keys, onSelect) {
+  if (keys.length === 0) return [];
   // First key replaces the empty-state placeholder, which is only ever there
   // alone, so there is no need to search for it
   const first = els.kvKeyList.firstElementChild;
   if (first?.classList.contains("empty")) first.remove();
-  const row = listRow(key, onSelect);
-  row.dataset.key = key;
-  row.hidden = !matchesFilter(row, els.kvFilter.value.toLowerCase());
-  els.kvKeyList.append(row);
-  return row;
+
+  const term = els.kvFilter.value.toLowerCase();
+  let next = els.kvKeyList.firstElementChild;
+  return keys.sort().map((key) => {
+    const row = listRow(key, onSelect);
+    row.dataset.key = key;
+    row.hidden = !matchesFilter(row, term);
+    while (next && next.dataset.key < key) next = next.nextElementSibling;
+    els.kvKeyList.insertBefore(row, next);
+    return row;
+  });
+}
+
+/** How many keys there are, and how many of them the filter leaves showing. */
+export function updateKvCount(total) {
+  const shown = els.kvFilter.value
+    ? els.kvKeyList.querySelectorAll(".list-row:not([hidden])").length
+    : total;
+  els.kvKeyCount.hidden = total === 0;
+  els.kvKeyCount.textContent = els.kvFilter.value
+    ? `${shown.toLocaleString()} of ${total.toLocaleString()} keys`
+    : `${total.toLocaleString()} key${total === 1 ? "" : "s"}`;
+  els.kvKeyList.classList.toggle("no-matches", total > 0 && shown === 0);
 }
 
 export function removeKvKey(row) {
@@ -1174,7 +1197,7 @@ export function downloadLogs() {
 export function filterLogs(val) {
   const v = val.toLowerCase();
   els.messages.querySelectorAll(".msg-entry").forEach((entry) => {
-    entry.hidden = !entry.innerText.toLowerCase().includes(v);
+    entry.hidden = !matchesFilter(entry, v);
   });
 }
 

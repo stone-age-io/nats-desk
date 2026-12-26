@@ -116,7 +116,7 @@ let statusHandler = null;
 let statsHandler = null;
 let kvWatchHandler = null;
 let kvWatchId = null;
-let tailHandler = null;
+let tail = null; // this window's stream tail, { id, onMsg }
 let droppedHandler = null;
 let backendHandlers = {};
 let channelLost = false; // the socket has dropped and is not back yet
@@ -287,9 +287,7 @@ function dispatch(frame) {
       if (statsHandler) statsHandler({ rtt: frame.rtt });
       break;
     case "kv":
-      if (kvWatchHandler) {
-        for (const c of frame.changes) kvWatchHandler(c.bucket, c.key, c.operation);
-      }
+      if (kvWatchHandler) kvWatchHandler(frame.changes);
       break;
     case "monitor_servers":
       if (monitorHandlers.onServers) monitorHandlers.onServers(frame.servers || []);
@@ -301,8 +299,10 @@ function dispatch(frame) {
       if (monitorHandlers.onStatus) monitorHandlers.onStatus(frame.status);
       break;
     case "tail":
-      if (tailHandler) {
-        tailHandler({
+      // Every window gets every tail's messages; another window's has an ID
+      // that is not ours.
+      if (tail && tail.id === frame.id) {
+        tail.onMsg({
           seq: frame.seq,
           subject: frame.subject,
           data: decodePayload(frame.data),
@@ -367,7 +367,7 @@ export async function disconnect() {
   subHandlers.clear();
   kvWatchHandler = null;
   kvWatchId = null;
-  tailHandler = null;
+  tail = null;
   connected = false;
   serverInfo = null;
   try {
@@ -448,6 +448,7 @@ window.addEventListener("pagehide", (e) => {
   if (kvWatchId != null) {
     fetch(`/api/kv/watch/${kvWatchId}`, { method: "DELETE", keepalive: true }).catch(() => {});
   }
+  if (tail) fetch(`/api/tail/${tail.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
 });
 
 /** Publish. A non-empty `reply` sets the message's reply subject. */
@@ -590,12 +591,12 @@ export async function getKvStatus(bucket) {
  * watcher replays every existing key the instant it opens - that replay is
  * how the key list gets populated at all, so losing it means an empty list.
  *
- * The handler is given the bucket each change came from, because changes are
- * batched and the last of a previous bucket's can arrive after a switch.
+ * The handler gets a batch of { bucket, key, operation }. Each names its bucket
+ * because the last of a previous bucket's can arrive after a switch.
  */
-export async function watchKvBucket(bucket, onKeyChange) {
+export async function watchKvBucket(bucket, onChanges) {
   await connectWs();
-  kvWatchHandler = onKeyChange;
+  kvWatchHandler = onChanges;
   const { id } = await post(`${bucketPath(bucket)}/watch`, {});
   kvWatchId = id;
   return {
@@ -723,24 +724,35 @@ export async function getStreamMessageRange(name, startSeq, endSeq, subjectFilte
   }));
 }
 
+/**
+ * Follow a stream. Resolves false when the tail was stopped, or replaced by
+ * another, before it had started.
+ *
+ * The ID is made here rather than handed back, because the first message can
+ * arrive before the call that starts the tail returns.
+ */
 export async function startStreamTail(name, subjectFilter, onMsg) {
-  await connectWs();
-  tailHandler = onMsg;
+  stopStreamTail();
+  const mine = { id: crypto.randomUUID(), onMsg };
+  tail = mine;
   try {
-    return await post(`${streamPath(name)}/tail`, { filter: subjectFilter || "" });
+    await connectWs();
+    await post(`${streamPath(name)}/tail`, { id: mine.id, filter: subjectFilter || "" });
   } catch (e) {
-    tailHandler = null;
+    if (tail !== mine) return false;
+    tail = null;
     throw e;
   }
+  if (tail === mine) return true;
+  // The stop went out before there was anything to stop
+  del(`/api/tail/${mine.id}`).catch(() => {});
+  return false;
 }
 
 export function stopStreamTail() {
-  tailHandler = null;
-  del("/api/tail").catch(() => {});
-}
-
-export function isTailing() {
-  return tailHandler !== null;
+  if (!tail) return;
+  del(`/api/tail/${tail.id}`).catch(() => {});
+  tail = null;
 }
 
 // ============================================================================

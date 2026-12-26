@@ -238,8 +238,20 @@ func (m *Manager) StreamMessageRange(ctx context.Context, name string, start, en
 		return nil, streamErr(name, err)
 	}
 
-	// A bounded wait: the range may legitimately contain fewer messages than
-	// asked for, and without this the fetch would block for its full default.
+	// Ask for no more than there is. A fetch that asks for more waits its whole
+	// timeout for messages that are not coming, and that was every load: the
+	// last 50 messages took 3 seconds to show.
+	if span := end - start + 1; uint64(max) > span {
+		max = int(span)
+	}
+	if info := consumer.CachedInfo(); info != nil && uint64(max) > info.NumPending {
+		max = int(info.NumPending)
+	}
+	if max == 0 {
+		return []*StreamMsg{}, nil
+	}
+
+	// Still bounded, because messages can expire or be purged meanwhile
 	batch, err := consumer.Fetch(max, jetstream.FetchMaxWait(3*time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch messages: %w", err)
@@ -280,14 +292,14 @@ func (m *Manager) StreamMessageRange(ctx context.Context, name string, start, en
 // STREAM TAIL
 // ============================================================================
 
-// StartStreamTail follows new messages on a stream, pushing them to the sink.
-func (m *Manager) StartStreamTail(ctx context.Context, name, subjectFilter string) error {
+// StartStreamTail follows new messages on a stream, pushing them to the sink
+// tagged with id until StopStreamTail is called with it. The caller makes the
+// ID up, because the first message can arrive before this returns.
+func (m *Manager) StartStreamTail(ctx context.Context, id, name, subjectFilter string) error {
 	j, err := m.js()
 	if err != nil {
 		return err
 	}
-	m.StopStreamTail()
-
 	cfg := jetstream.OrderedConsumerConfig{DeliverPolicy: jetstream.DeliverNewPolicy}
 	if subjectFilter != "" {
 		cfg.FilterSubjects = []string{subjectFilter}
@@ -304,6 +316,7 @@ func (m *Manager) StartStreamTail(ctx context.Context, name, subjectFilter strin
 			return
 		}
 		m.sink.TailMessage(TailMsg{
+			TailID:  id,
 			Seq:     meta.Sequence.Stream,
 			Subject: msg.Subject(),
 			Data:    msg.Data(),
@@ -316,23 +329,32 @@ func (m *Manager) StartStreamTail(ctx context.Context, name, subjectFilter strin
 	}
 
 	m.mu.Lock()
-	m.tail = cc
+	old := m.tails[id]
+	m.tails[id] = cc
 	m.mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
 	return nil
 }
 
-func (m *Manager) StopStreamTail() {
+// StopStreamTail ends one tail. An ID that is not running is not an error.
+func (m *Manager) StopStreamTail(id string) {
 	m.mu.Lock()
-	t := m.tail
-	m.tail = nil
+	t := m.tails[id]
+	delete(m.tails, id)
 	m.mu.Unlock()
 	if t != nil {
 		t.Stop()
 	}
 }
 
-func (m *Manager) IsTailing() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.tail != nil
+func (m *Manager) stopAllTails() {
+	m.mu.Lock()
+	tails := m.tails
+	m.tails = map[string]jetstream.ConsumeContext{}
+	m.mu.Unlock()
+	for _, t := range tails {
+		t.Stop()
+	}
 }

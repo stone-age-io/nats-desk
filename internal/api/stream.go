@@ -23,10 +23,9 @@ func (a *API) registerStreams(route func(string, http.HandlerFunc)) {
 	route("GET /api/streams/{name}/messages", a.streamMessages)
 	route("POST /api/streams/{name}/tail", a.startTail)
 
-	// Stopping is its own path rather than DELETE on the stream's tail:
-	// there is only ever one tail, and the UI stops it without necessarily
-	// knowing which stream it belonged to.
-	route("DELETE /api/tail", a.stopTail)
+	// By ID, because every window can have a tail of its own, and two of them
+	// can be on the same stream.
+	route("DELETE /api/tail/{id}", a.stopTail)
 
 	route("GET /api/streams/{name}/consumers", a.consumers)
 	route("POST /api/streams/{name}/consumers", a.createConsumer)
@@ -139,12 +138,17 @@ func (a *API) streamMessages(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) startTail(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		ID     string `json:"id"`
 		Filter string `json:"filter"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	if err := a.mgr.StartStreamTail(r.Context(), r.PathValue("name"), req.Filter); err != nil {
+	if req.ID == "" {
+		fail(w, errors.New("a tail id is required"))
+		return
+	}
+	if err := a.mgr.StartStreamTail(r.Context(), req.ID, r.PathValue("name"), req.Filter); err != nil {
 		fail(w, err)
 		return
 	}
@@ -152,7 +156,7 @@ func (a *API) startTail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) stopTail(w http.ResponseWriter, r *http.Request) {
-	a.mgr.StopStreamTail()
+	a.mgr.StopStreamTail(r.PathValue("id"))
 	writeJSON(w, http.StatusOK, map[string]any{"tailing": false})
 }
 

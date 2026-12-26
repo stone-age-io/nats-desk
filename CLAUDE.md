@@ -836,6 +836,29 @@ a "current bucket" on the Go side. Details:
   is dropped (`kvLoadSeq`), or the editor would show a value under a name that
   is not its own.
 
+**The key list is sorted, by plain string order.** The replay arrives in the
+order keys were last written, which is no order to look for one in.
+`addKvKeys` sorts each batch and walks the list once to place it. Not
+`localeCompare`, which ignores punctuation and mixes the branches of a dotted
+name together.
+
+**Every window has its own stream tail, under an ID the page makes up.** There
+used to be one: clicking any stream in a second window stopped the first one's
+tail while its button still said Stop, and two windows tailing at once each
+showed both streams. The page makes the ID, as for a gather, because the first
+message can arrive before the call that starts the tail returns. A stop that
+overtakes its start is sent again once the start returns.
+
+**A stream answer that something newer has overtaken is dropped**
+(`streamLoadSeq`, `streamViewSeq`), or the pane would show one stream while
+Purge and Delete act on another. `stopTailUi` runs before anything else fills
+the message pane, so that is where the second one is counted.
+
+**A message fetch asks for no more than there is.** `Fetch(200)` for a 50
+message range waits its whole 3 second timeout for the other 150, which was
+every load. `StreamMessageRange` caps it by the range and by the consumer's
+`NumPending`, which also covers a subject filter and an empty range.
+
 **`IgnoreDeletes` would break the key list.** The UI removes rows on DEL and
 PURGE, so those events have to arrive.
 
@@ -1046,7 +1069,8 @@ not provide. Use `make test-race` where a toolchain exists.
 Coverage is currently thin and concentrated on the logic that is easy to get
 silently wrong: the subject filter rules, the KV operation mapping, KV write conflicts,
 key changes never being dropped on the way to the browser, one window's
-bucket never redirecting another's writes or ending its watch,
+bucket never redirecting another's writes or ending its watch, the same for
+stream tails, a message fetch not waiting for messages that do not exist,
 request scatter-gather, dropping a replaced connection's status reports, the
 batching/drop accounting, the context editor's round-trip fidelity, creating
 a context (where its creds land, never overwriting, cleaning up), the
@@ -1062,7 +1086,7 @@ layers are covered by driving the real UI against a real server, not by unit
 tests.
 
 `internal/services` is the exception, and so are `internal/natsconn`'s
-`kv_*_test.go` (all but `kv_test.go`) and `request_test.go`: they start a real
+`kv_*_test.go` (all but `kv_test.go`), `stream_test.go` and `request_test.go`: they start a real
 `nats-server` in the test process (loopback, random port; JetStream in a temp dir for the KV
 tests). The KV tests pin down which error a stale revision produces and what
 a tombstone does to a create-only write. The request tests pin down that a
