@@ -152,3 +152,74 @@ func TestTailsAreIndependent(t *testing.T) {
 		t.Errorf("%d tails left after a disconnect", len(m.tails))
 	}
 }
+
+// Every load and tail used to leave its consumer on the server for 5 minutes.
+// They must go soon after use, and a quiet tail must not go with them.
+func TestConsumersDoNotLinger(t *testing.T) {
+	old := consumerIdle
+	consumerIdle = time.Second
+	t.Cleanup(func() { consumerIdle = old })
+
+	m := streamManager(t, "s")
+	ctx := context.Background()
+	sink := tailSink{msgs: make(chan string, 4)}
+	m.sink = sink
+	publish(t, m, "s.1")
+
+	names := func() []string {
+		t.Helper()
+		j, err := m.js()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := j.Stream(ctx, "s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := s.ConsumerNames(ctx)
+		var out []string
+		for n := range list.Name() {
+			out = append(out, n)
+		}
+		if err := list.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	if err := m.StartStreamTail(ctx, "one", "s", ""); err != nil {
+		t.Fatal(err)
+	}
+	tail := names()
+	if len(tail) != 1 {
+		t.Fatalf("consumers with a tail running: %v", tail)
+	}
+	if _, err := m.StreamMessageRange(ctx, "s", 1, 1, "", 10); err != nil {
+		t.Fatal(err)
+	}
+
+	// Well past the threshold, only the tail's own consumer is left. By name,
+	// because an expired one would be replaced by another.
+	time.Sleep(3 * time.Second)
+	if got := names(); len(got) != 1 || got[0] != tail[0] {
+		t.Fatalf("after waiting: %v, want only the tail's %v", got, tail)
+	}
+	publish(t, m, "s.2")
+	select {
+	case got := <-sink.msgs:
+		if got != "one s.2" {
+			t.Fatalf("got %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the quiet tail stopped delivering")
+	}
+
+	m.StopStreamTail("one")
+	deadline := time.Now().Add(10 * time.Second)
+	for len(names()) > 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("still there after the tail stopped: %v", names())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}

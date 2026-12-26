@@ -672,8 +672,9 @@ body[data-conn="reconnecting"] #statusText { color: var(--warn); }
 .svc-sub { font-family: var(--font); font-size: 0.7rem; font-weight: 400; color: var(--muted); }
 .svc-err { font-family: var(--font); font-size: 0.68rem; font-weight: 600; color: var(--danger); }
 
-/* h3 is uppercased; a service name is case-sensitive and must read as typed */
-.svc-label-name { text-transform: none; letter-spacing: 0; color: var(--text); }
+/* h3 is uppercased; service and bucket names are case-sensitive and must read
+   as typed */
+.svc-label-name, .as-typed { text-transform: none; letter-spacing: 0; color: var(--text); }
 
 .mon-table td.subj { max-width: 260px; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); }
 .mon-table td.last-err { max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--danger); }
@@ -777,6 +778,8 @@ body.resizing { cursor: col-resize; user-select: none; }
   flex-shrink: 0;
   min-height: 40px;
 }
+/* A long name gives way to the buttons beside it, not the other way round */
+.pane-head h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pane-actions { display: flex; align-items: center; gap: var(--s1); flex-shrink: 0; }
 
 .pane-foot {

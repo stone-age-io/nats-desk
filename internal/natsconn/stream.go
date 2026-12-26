@@ -209,6 +209,12 @@ type StreamMsg struct {
 	Headers map[string][]string `json:"headers,omitempty"`
 }
 
+// consumerIdle is how long the server keeps the consumer behind a load or a
+// tail once nothing is using it. The default is 5 minutes, which filled the
+// Consumers tab with our own leftovers. A tail always has a request waiting on
+// the server, which counts as use, so a quiet stream does not end it.
+var consumerIdle = 10 * time.Second
+
 // StreamMessageRange fetches stored messages by sequence.
 //
 // One ephemeral ordered consumer with a batch fetch, rather than a GetMsg per
@@ -226,8 +232,9 @@ func (m *Manager) StreamMessageRange(ctx context.Context, name string, start, en
 	}
 
 	cfg := jetstream.OrderedConsumerConfig{
-		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:   start,
+		DeliverPolicy:     jetstream.DeliverByStartSequencePolicy,
+		OptStartSeq:       start,
+		InactiveThreshold: consumerIdle,
 	}
 	if subjectFilter != "" {
 		cfg.FilterSubjects = []string{subjectFilter}
@@ -300,7 +307,10 @@ func (m *Manager) StartStreamTail(ctx context.Context, id, name, subjectFilter s
 	if err != nil {
 		return err
 	}
-	cfg := jetstream.OrderedConsumerConfig{DeliverPolicy: jetstream.DeliverNewPolicy}
+	cfg := jetstream.OrderedConsumerConfig{
+		DeliverPolicy:     jetstream.DeliverNewPolicy,
+		InactiveThreshold: consumerIdle,
+	}
 	if subjectFilter != "" {
 		cfg.FilterSubjects = []string{subjectFilter}
 	}

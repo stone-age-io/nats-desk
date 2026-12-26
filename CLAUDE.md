@@ -859,6 +859,20 @@ message range waits its whole 3 second timeout for the other 150, which was
 every load. `StreamMessageRange` caps it by the range and by the consumer's
 `NumPending`, which also covers a subject filter and an empty range.
 
+**Our stream consumers expire after 10 seconds unused, not the library's 5
+minutes.** Every load and tail makes one, and they filled the Consumers tab.
+A tail always has a pull waiting on the server, which counts as use, so a
+quiet stream does not end it.
+
+**An unsaved KV edit is never replaced without asking.** `setKvValue` is the
+only code that fills the editor, and it remembers what it put there, so an
+edit is simply a value that differs from that. `okToDropKvEdit` guards
+picking a key, Get, viewing a revision, switching bucket and disconnecting. A
+new way to replace the value needs it too. Closing the window is not guarded.
+Switching bucket empties the editor, because a value left on screen under
+another bucket's name is not that bucket's. Opening the *same* bucket again
+keeps it.
+
 **`IgnoreDeletes` would break the key list.** The UI removes rows on DEL and
 PURGE, so those events have to arrive.
 
@@ -1070,7 +1084,8 @@ Coverage is currently thin and concentrated on the logic that is easy to get
 silently wrong: the subject filter rules, the KV operation mapping, KV write conflicts,
 key changes never being dropped on the way to the browser, one window's
 bucket never redirecting another's writes or ending its watch, the same for
-stream tails, a message fetch not waiting for messages that do not exist,
+stream tails, a message fetch not waiting for messages that do not exist, our
+stream consumers not outliving their use,
 request scatter-gather, dropping a replaced connection's status reports, the
 batching/drop accounting, the context editor's round-trip fidelity, creating
 a context (where its creds land, never overwriting, cleaning up), the

@@ -66,6 +66,8 @@ const appState = {
   // Viewing an old revision from history does not change it: saving one is
   // "restore this", and must still be refused if HEAD has moved on.
   kvLoaded: null,
+  // What we last put in the value editor. Anything else in it is the user's.
+  kvValueSet: "",
 
   // AsyncIterable streaming key change events. Must be stopped before
   // opening another bucket or the watcher leaks.
@@ -618,9 +620,10 @@ function connLive() {
 /**
  * Drop the connection and everything that belonged to it. `quiet` skips the
  * toast, for a switch, where the connect that follows says what happened.
- * Returns false if the disconnect failed.
+ * Returns false if it failed, or the user chose to keep an unsaved KV edit.
  */
 async function disconnectNats({ quiet = false } = {}) {
+  if (!(await okToDropKvEdit())) return false;
   try {
     stopTailUi();
     await nats.disconnect();
@@ -2590,21 +2593,23 @@ let kvSwitch = Promise.resolve();
  * Open a bucket: start watching its keys and reveal the key detail pane.
  */
 async function selectKvBucket(bucket) {
+  // Opening the same bucket again only restarts its key list
+  if (bucket !== appState.currentKvBucket) {
+    if (!(await okToDropKvEdit())) return;
+    clearKvEditor();
+  }
   appState.currentKvBucket = bucket;
   ui.highlightBucket(bucket);
 
-  els.kvBucketLabel.textContent = bucket || "Keys";
+  els.kvBucketLabel.textContent = bucket;
+  els.kvBucketLabel.title = bucket;
+  els.kvBucketLabel.classList.add("as-typed");
   els.btnKvEdit.disabled = !bucket;
   els.btnKvDeleteBucket.disabled = !bucket;
 
   els.kvKeyList.replaceChildren();
   appState.kvKeys.clear();
-  appState.kvLoaded = null;
-
-  // A key still loading belongs to the bucket before, so its answer is dropped
-  kvLoadSeq++;
   ui.updateKvCount(0);
-  if (els.kvValueHighlighter.textContent === "Loading…") els.kvValueHighlighter.textContent = "";
 
   // Reveal the detail pane so a new key can be typed straight away
   els.kvEmptyState.hidden = true;
@@ -2634,7 +2639,7 @@ async function openAndWatchKv(bucket) {
           added.push(c.key);
         }
       }
-      for (const row of ui.addKvKeys(added, (k) => selectKeyWrapper(k))) {
+      for (const row of ui.addKvKeys(added, (k) => pickKvKey(k))) {
         appState.kvKeys.set(row.dataset.key, row);
       }
       ui.updateKvCount(appState.kvKeys.size);
@@ -2646,23 +2651,31 @@ async function openAndWatchKv(bucket) {
   }
 }
 
-/** Clear key-level UI without touching the watcher. */
-function cleanupKvUi() {
-  ui.setEmpty(els.kvKeyList, "Select a bucket");
-  els.kvBucketLabel.textContent = "Keys";
-  els.btnKvEdit.disabled = true;
-  els.btnKvDeleteBucket.disabled = true;
+/** Empty the key editor, and drop the answer of a key still loading into it. */
+function clearKvEditor() {
+  kvLoadSeq++;
+  appState.kvLoaded = null;
   els.kvKeyInput.value = "";
-  els.kvValueInput.value = "";
+  setKvValue("");
   els.kvValueHighlighter.textContent = "";
   els.kvRevLabel.textContent = "";
   els.kvHistoryCount.textContent = "0";
   ui.setEmpty(els.kvHistoryList, "Select a key to view its revisions");
+}
+
+/** Clear key-level UI without touching the watcher. */
+function cleanupKvUi() {
+  ui.setEmpty(els.kvKeyList, "Select a bucket");
+  els.kvBucketLabel.textContent = "Keys";
+  els.kvBucketLabel.title = "";
+  els.kvBucketLabel.classList.remove("as-typed");
+  els.btnKvEdit.disabled = true;
+  els.btnKvDeleteBucket.disabled = true;
+  clearKvEditor();
   els.kvDetailView.hidden = true;
   els.kvEmptyState.hidden = false;
   appState.kvKeys.clear();
   ui.updateKvCount(0);
-  appState.kvLoaded = null;
 }
 
 async function handleKvDeleteBucket() {
@@ -2728,6 +2741,28 @@ function renderKvValueView() {
   }
 }
 
+/** Fill the value editor. Only the user's own typing goes around this. */
+function setKvValue(value) {
+  els.kvValueInput.value = value;
+  utils.formatJson(els.kvValueInput);
+  appState.kvValueSet = els.kvValueInput.value;
+}
+
+/**
+ * Ask before anything replaces an edit that was not saved. Resolves true when
+ * there is none, or the user lets it go.
+ */
+async function okToDropKvEdit() {
+  if (els.kvValueInput.value === appState.kvValueSet) return true;
+  const key = appState.kvLoaded?.key || els.kvKeyInput.value.trim();
+  return dlg.confirmDialog({
+    title: "Discard changes?",
+    message: `${key ? `Your changes to '${key}'` : "Your changes"} have not been saved.`,
+    confirmLabel: "Discard changes",
+    danger: true,
+  });
+}
+
 // Counts key loads, so an answer that arrives after another key or bucket was
 // picked is dropped. It would otherwise fill the editor with a value that is
 // not the one its key name and bucket say.
@@ -2742,7 +2777,7 @@ async function selectKeyWrapper(key) {
   const load = ++kvLoadSeq;
   ui.highlightKvKey(key);
   els.kvKeyInput.value = key;
-  els.kvValueInput.value = "";
+  setKvValue("");
   els.kvValueHighlighter.textContent = "Loading…";
   els.kvRevLabel.textContent = "";
   appState.kvLoaded = null;
@@ -2751,8 +2786,7 @@ async function selectKeyWrapper(key) {
     const res = await nats.getKvValue(bucket, key);
     if (load !== kvLoadSeq) return;
     if (res) {
-      els.kvValueInput.value = res.value;
-      utils.formatJson(els.kvValueInput);
+      setKvValue(res.value);
       setKvEditMode(false);
       els.kvRevLabel.textContent = `rev ${res.revision}`;
       appState.kvLoaded = { key, revision: res.revision };
@@ -2765,15 +2799,15 @@ async function selectKeyWrapper(key) {
 
     const hist = await nats.getKvHistory(bucket, key);
     if (load !== kvLoadSeq) return;
-    ui.renderKvHistory(hist, (entry) => {
+    ui.renderKvHistory(hist, async (entry) => {
+      if (!(await okToDropKvEdit())) return;
       const isDelete = entry.operation === "DEL" || entry.operation === "PURGE";
 
       if (isDelete) {
-        els.kvValueInput.value = "";
+        setKvValue("");
         els.kvValueHighlighter.textContent = "// [deleted revision]";
       } else {
-        els.kvValueInput.value = entry.value;
-        utils.formatJson(els.kvValueInput);
+        setKvValue(entry.value);
         renderKvValueView();
       }
 
@@ -2786,11 +2820,16 @@ async function selectKeyWrapper(key) {
   } catch (e) {
     if (load !== kvLoadSeq) return;
     console.error("KV select key error:", e);
-    els.kvValueInput.value = "";
+    setKvValue("");
     els.kvValueHighlighter.textContent = "";
     ui.setKvStatus(e.message, true);
     ui.showToast(e.message, "error");
   }
+}
+
+/** Load a key the user picked, unless that would lose an edit they want. */
+async function pickKvKey(key) {
+  if (await okToDropKvEdit()) await selectKeyWrapper(key);
 }
 
 async function handleKvGet() {
@@ -2799,7 +2838,7 @@ async function handleKvGet() {
     ui.showToast("Enter a key name", "error");
     return;
   }
-  await selectKeyWrapper(key);
+  await pickKvKey(key);
 }
 
 async function handleKvCopy() {
@@ -2890,7 +2929,7 @@ async function handleKvDelete() {
     // conflict with the revision this editor loaded before deleting it
     appState.kvLoaded = { key, revision: 0 };
     ui.setKvStatus(`Deleted '${key}'`);
-    els.kvValueInput.value = "";
+    setKvValue("");
     els.kvValueHighlighter.textContent = "";
   } catch (e) {
     console.error("KV delete error:", e);
@@ -2918,7 +2957,7 @@ async function handleKvPurge() {
     if (appState.currentKvBucket !== bucket) return; // moved on meanwhile
     appState.kvLoaded = { key, revision: 0 };
     ui.setKvStatus(`Purged '${key}'`);
-    els.kvValueInput.value = "";
+    setKvValue("");
     els.kvValueHighlighter.textContent = "";
     ui.setEmpty(els.kvHistoryList, "Key purged");
     els.kvHistoryCount.textContent = "0";
