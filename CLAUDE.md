@@ -94,7 +94,7 @@ nats-desk/
 │   ├── dist/                   # the built app - committed, see below
 │   ├── api.js                  # replaces the old nats-client.js
 │   ├── main.js ui.js dom.js dialogs.js splitters.js utils.js storage.js
-│   ├── configform.js           # the form half of the stream and bucket dialogs
+│   ├── configform.js           # the form half of the stream, consumer and bucket dialogs
 │   ├── index.html style.css
 │   └── public/                 # manifest.json, icons, sw.js, offline.html
 ├── internal/
@@ -885,7 +885,7 @@ only the lowercase `"file"`, so reporting the String() form produced a config
 the edit dialog could show and the server would then reject on save. Marshal
 the value itself and both directions agree.
 
-**The stream and bucket dialogs are a form and JSON over one object.** The
+**The stream, consumer and bucket dialogs are a form and JSON over one object.** The
 form does not own the config. A field writes its own key when it is edited and
 touches nothing else, so whatever the form has no field for survives, and a
 line under the form names it. That is what makes a form safe here, where the
@@ -902,6 +902,15 @@ nested settings (mirror, sources, placement, republish) out of it. Details:
 - An update goes to whatever stream or bucket the config names, so an edit that
   changes the name is refused in the page. In JSON it could otherwise
   overwrite another stream's config.
+- `max_ack_pending` is the odd one: blank is the server's 1000 and -1 is
+  unlimited, so -1 is shown and typed as "unlimited". For the other limits
+  blank already means that.
+- One consumer filter is sent as `filter_subject`, several as
+  `filter_subjects`. The server refuses both at once. It also refuses a start
+  sequence or time left over from another deliver policy, so changing the
+  policy removes it.
+- A dialog with no `onSave` is read-only, which is how an ephemeral consumer
+  is shown.
 - A new stream carries no `duplicate_window`. The server's default shrinks to
   fit a short `max_age`; an explicit 2m is refused.
 

@@ -1,7 +1,7 @@
 // ============================================================================
 // CONFIG FORMS
 // ============================================================================
-// The form half of the stream and KV bucket dialogs; dialogs.js has the shell
+// The form half of the stream, consumer and KV bucket dialogs; dialogs.js has the shell
 // and the JSON half.
 //
 // The form does not own the config. It is a view of one object, and a field
@@ -54,6 +54,15 @@ export function parseSize(text) {
   return n;
 }
 
+/** A typed date to RFC 3339. No zone means this machine's own. */
+export function parseTime(text) {
+  const s = text.trim();
+  // A bare date is UTC to Date but a date with a time is local; make both local.
+  const d = new Date(/^\d{4}-\d\d-\d\d$/.test(s) ? `${s}T00:00` : s);
+  if (!/^\d{4}-\d\d-\d\d/.test(s) || isNaN(d)) throw new Error("Use a date and time: 2026-01-31 09:00");
+  return d.toISOString();
+}
+
 function parseCount(text) {
   const n = Number(text.trim());
   if (!/^\d+$/.test(text.trim()) || !Number.isSafeInteger(n)) throw new Error("Use a whole number");
@@ -65,7 +74,12 @@ function parseCount(text) {
 // ----------------------------------------------------------------------------
 // `empty` is what a blank box means. Without one, blank removes the key and the
 // server applies its own default. For the unit kinds a value of zero or below
-// is "no limit" and shows as blank.
+// is "no limit" and shows as blank. A field with `unlimited` is one where blank
+// is a default instead, so -1 is shown, and typed, as that word.
+//
+// `get` and `set` are for a field that is not simply its own key; `keys` then
+// lists what it covers. `when` hides a field that does not apply, unless the
+// config sets it anyway.
 
 const KINDS = {
   text: { parse: (s) => s, format: String },
@@ -73,6 +87,12 @@ const KINDS = {
   count: { parse: parseCount, format: String, limit: true },
   size: { parse: parseSize, format: formatSize, limit: true },
   duration: { parse: parseNanos, format: formatNanos, limit: true },
+  durations: {
+    parse: (s) => s.split(/[\s,]+/).filter(Boolean).map(parseNanos),
+    format: (v) => v.map(formatNanos).join(", "),
+    type: (v) => Array.isArray(v) && v.every((n) => typeof n === "number"),
+  },
+  time: { parse: parseTime, format: String },
 };
 
 const STORAGE = { key: "storage", label: "Storage", fixed: true, options: [["file", "File"], ["memory", "Memory"]] };
@@ -113,6 +133,62 @@ export const KV_FIELDS = [
   { ...DESCRIPTION, more: true },
 ];
 
+export const CONSUMER_FIELDS = [
+  { key: "durable_name", label: "Durable name", kind: "text", fixed: true, wide: true, placeholder: "blank for an ephemeral consumer" },
+  // One filter goes in the older singular key, which every server understands.
+  { key: "filter_subjects", label: "Only these subjects, one per line", kind: "list", wide: true, placeholder: "everything in the stream",
+    keys: ["filter_subject", "filter_subjects"],
+    get: (c) => {
+      const all = [c.filter_subject, ...[c.filter_subjects ?? []].flat()].filter(Boolean);
+      return all.length ? all : undefined;
+    },
+    set: (c, v = []) => {
+      delete c.filter_subject;
+      delete c.filter_subjects;
+      if (v.length === 1) c.filter_subject = v[0];
+      else if (v.length) c.filter_subjects = v;
+    } },
+  { key: "deliver_policy", label: "Start from", fixed: true, wide: true,
+    options: [
+      ["all", "The first message in the stream"],
+      ["new", "New messages only"],
+      ["last", "The last message"],
+      ["last_per_subject", "The last message on each subject"],
+      ["by_start_sequence", "A sequence number"],
+      ["by_start_time", "A point in time"],
+    ],
+    // The server refuses a start point left over from another policy.
+    set: (c, v) => {
+      c.deliver_policy = v;
+      if (v !== "by_start_sequence") delete c.opt_start_seq;
+      if (v !== "by_start_time") delete c.opt_start_time;
+    } },
+  { key: "opt_start_seq", label: "Start sequence", kind: "count", fixed: true, required: true, wide: true,
+    when: (c) => c.deliver_policy === "by_start_sequence" },
+  { key: "opt_start_time", label: "Start time (local, unless it names a zone)", kind: "time", fixed: true, required: true, wide: true,
+    placeholder: "2026-01-31 09:00", when: (c) => c.deliver_policy === "by_start_time" },
+  { key: "ack_policy", label: "Acknowledgement", fixed: true, options: [
+    ["explicit", "Each message"], ["all", "Up to and including"], ["none", "Not needed"],
+  ] },
+  { key: "ack_wait", label: "Redeliver if not acked in", kind: "duration", placeholder: "30s" },
+  { key: "max_deliver", label: "Max deliveries", kind: "count", empty: -1, placeholder: "unlimited" },
+  { key: "max_ack_pending", label: "Max unacknowledged", kind: "count", unlimited: true, placeholder: "server default (1000)" },
+  { key: "backoff", label: "Redelivery delays, in place of the single wait", kind: "durations", wide: true, placeholder: "1s, 10s, 1m", more: true },
+  { key: "inactive_threshold", label: "Delete when unused for", kind: "duration", placeholder: "never (5s if ephemeral)", more: true },
+  { key: "num_replicas", label: "Replicas", more: true, options: [[0, "Same as the stream"], [1, "1"], [3, "3"], [5, "5"]] },
+  { key: "max_waiting", label: "Max waiting pulls", kind: "count", fixed: true, placeholder: "512", more: true },
+  { key: "headers_only", label: "Deliver", more: true, options: [[false, "Whole messages"], [true, "Headers only"]] },
+  { key: "replay_policy", label: "Replay speed", fixed: true, more: true, options: [["instant", "As fast as possible"], ["original", "As first published"]] },
+  { ...DESCRIPTION, more: true },
+];
+
+const getField = (f, config) => (f.get ? f.get(config) : config[f.key]);
+function setField(f, config, v) {
+  if (f.set) f.set(config, v);
+  else if (v === undefined) delete config[f.key];
+  else config[f.key] = v;
+}
+
 /** Whether a value says anything beyond the default. */
 function isSet(key, v) {
   if (v === null || v === undefined || v === false || v === "" || v === 0 || v === -1) return false;
@@ -124,7 +200,10 @@ function isSet(key, v) {
 
 /** Settings in the config that the form has no field for. */
 export function otherSettings(config, fields) {
-  return Object.keys(config).filter((k) => !fields.some((f) => f.key === k) && isSet(k, config[k]));
+  return Object.keys(config).filter((k) =>
+    !fields.some((f) => (f.keys || [f.key]).includes(k)) && isSet(k, config[k]) &&
+    // The server repeats a durable consumer's name here.
+    !(k === "name" && config.name === config.durable_name));
 }
 
 // ----------------------------------------------------------------------------
@@ -133,12 +212,14 @@ export function otherSettings(config, fields) {
 
 /**
  * @param {Array} fields
- * @param {boolean} editing - the thing exists, so `fixed` fields are locked
+ * @param {object} opts
+ * @param {boolean} opts.editing - the thing exists, so `fixed` fields are locked
+ * @param {boolean} opts.readOnly - all of them are
  * @returns {{el, load, check}} `load(config)` shows a config and edits it in
  *   place from then on; `check()` returns whether every field can be used, and
  *   moves to the first that cannot. `check(false)` allows unfilled ones.
  */
-export function buildConfigForm(fields, editing) {
+export function buildConfigForm(fields, { editing, readOnly }) {
   const el = document.createElement("div");
   const main = document.createElement("div");
   main.className = "config-grid";
@@ -157,7 +238,7 @@ export function buildConfigForm(fields, editing) {
   const controls = fields.map((f) => {
     const c = f.options ? selectControl(f) : textControl(f);
     c.input.id = `dlg-cfg-${f.key}`;
-    c.input.disabled = editing && !!f.fixed;
+    c.input.disabled = readOnly || (editing && !!f.fixed);
 
     const cell = document.createElement("div");
     if (f.wide) cell.className = "wide";
@@ -171,6 +252,7 @@ export function buildConfigForm(fields, editing) {
     c.input.setAttribute("aria-describedby", err.id);
     cell.append(label, c.input, err);
     (f.more ? moreGrid : main).append(cell);
+    c.cell = cell;
 
     c.setError = (msg) => {
       c.error = msg;
@@ -180,10 +262,9 @@ export function buildConfigForm(fields, editing) {
     };
     c.write = () => {
       try {
-        const v = c.read();
-        if (v === undefined) delete config[f.key];
-        else config[f.key] = v;
+        setField(f, config, c.read());
         c.setError("");
+        showApplicable();
       } catch (e) {
         c.setError(e.message);
       }
@@ -203,24 +284,40 @@ export function buildConfigForm(fields, editing) {
     return c;
   });
 
+  function showApplicable() {
+    for (const [i, c] of controls.entries()) {
+      const f = fields[i];
+      if (!f.when) continue;
+      const hide = !f.when(config) && getField(f, config) === undefined;
+      if (hide && !c.cell.hidden) {
+        c.show(undefined);
+        c.setError("");
+      }
+      c.cell.hidden = hide;
+    }
+  }
+
   function load(next) {
     config = next;
     for (const [i, c] of controls.entries()) {
       c.setError("");
       // A value of the wrong type came from hand-edited JSON. Read it as if
       // it had been typed here: "7d" becomes nanoseconds, nonsense an error.
-      if (!c.show(config[fields[i].key])) c.write();
+      if (!c.show(getField(fields[i], config))) c.write();
     }
+    showApplicable();
     const rest = otherSettings(config, fields);
-    others.textContent = rest.length ? `Also set, and kept - edit in JSON: ${rest.join(", ")}` : "";
+    others.textContent = rest.length
+      ? `${readOnly ? "Also set - see JSON" : "Also set, and kept - edit in JSON"}: ${rest.join(", ")}`
+      : "";
     others.hidden = !rest.length;
   }
 
   function check(complete = true) {
     for (const [i, c] of controls.entries()) {
-      if (c.input.disabled) continue;
+      if (c.input.disabled || c.cell.hidden) continue;
       if (c.error) c.setError(c.error);
-      else if (complete && fields[i].required && !config[fields[i].key]) c.setError("Required");
+      else if (complete && fields[i].required && !getField(fields[i], config)) c.setError("Required");
       if (c.error) {
         if (fields[i].more) more.open = true;
         c.input.focus();
@@ -248,6 +345,10 @@ function textControl(f) {
     input,
     error: "",
     show(v) {
+      if (f.unlimited && v === -1) {
+        input.value = "unlimited";
+        return true;
+      }
       if (v === undefined || v === null || (kind.limit && typeof v === "number" && v <= 0)) {
         input.value = "";
         return true;
@@ -258,6 +359,7 @@ function textControl(f) {
     },
     read() {
       const text = input.value.trim();
+      if (f.unlimited && /^(unlimited|-1)$/i.test(text)) return -1;
       return text === "" ? f.empty : kind.parse(text);
     },
   };

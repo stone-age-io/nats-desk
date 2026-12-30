@@ -14,7 +14,7 @@ import * as ui from "./ui.js";
 import * as nats from "./api.js";
 import * as storage from "./storage.js";
 import * as dlg from "./dialogs.js";
-import { STREAM_FIELDS, KV_FIELDS } from "./configform.js";
+import { STREAM_FIELDS, CONSUMER_FIELDS, KV_FIELDS } from "./configform.js";
 import * as topology from "./topology.js";
 import { initPaneSplitters } from "./splitters.js";
 
@@ -3287,21 +3287,18 @@ function handleConsumerCreate() {
 
   dlg.jsonDialog({
     title: `Create consumer on ${stream}`,
-    hint: "Leave `durable_name` empty for an ephemeral consumer.",
     saveLabel: "Create",
+    fields: CONSUMER_FIELDS,
     value: {
-      durable_name: "my-consumer",
-      description: "",
-      ack_policy: "explicit",
-      deliver_policy: "all",
+      durable_name: "",
       filter_subject: "",
-      max_ack_pending: 1000,
+      deliver_policy: "all",
+      ack_policy: "explicit",
       max_deliver: -1,
-      ack_wait: 30000000000,
     },
     onSave: async (config) => {
       await nats.createConsumer(stream, config);
-      ui.showToast(`Consumer ${config.durable_name || config.name} created`, "success");
+      ui.showToast(`Consumer ${config.durable_name || config.name || "(ephemeral)"} created`, "success");
       handleLoadConsumers();
     },
   });
@@ -3318,15 +3315,21 @@ async function handleConsumerEdit(consumerName) {
     dlg.jsonDialog({
       title: `Consumer: ${consumerName}`,
       hint: isDurable
-        ? "Edit and save to update this durable consumer."
+        ? "The server may still refuse some changes to an existing consumer."
         : "This consumer is ephemeral and cannot be updated - view only.",
+      fields: CONSUMER_FIELDS,
+      editing: true,
       value: info.config,
-      onSave: async (config) => {
-        if (!isDurable) throw new Error("Ephemeral consumers cannot be updated.");
+      onSave: isDurable && (async (config) => {
+        // As for streams: the update goes to whichever consumer this names.
+        const names = [config.name, config.durable_name].filter(Boolean);
+        if (!names.length || names.some((n) => n !== consumerName)) {
+          throw new Error("A consumer cannot be renamed.");
+        }
         await nats.updateConsumer(stream, consumerName, config);
         ui.showToast(`Consumer ${consumerName} updated`, "success");
         handleLoadConsumers();
-      },
+      }),
     });
   } catch (e) {
     console.error("Consumer info error:", e);

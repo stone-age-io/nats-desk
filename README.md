@@ -131,7 +131,8 @@ saved settings stay on the old one. Pick a port once.
 ### JetStream streams
 - **Streams:** list, create, edit and delete; purge messages. The form covers
   the common settings (`7d`, `10GB`), and its JSON view has all of them
-- **Consumers:** full config view and edit, with pending/waiting/ack counts
+- **Consumers:** the same form and JSON views to create and edit, with
+  pending/waiting/ack counts
 - **Message inspector:** fetch by sequence range with an optional subject
   filter, as a single batch rather than one request per message
 - **Live tail:** follow new messages as they arrive

@@ -266,7 +266,7 @@ export function infoDialog({ title, text }) {
  * same object: leaving the form shows exactly what it made, and leaving JSON
  * needs JSON that parses. Without `fields` it is JSON only.
  *
- * `onSave` receives the config. If it throws, the dialog stays open and shows
+ * `onSave` receives the config; without one the dialog only shows it. If it throws, the dialog stays open and shows
  * the error inline, so a rejected config can be corrected without retyping it.
  *
  * @param {object} opts - { title, hint, value, saveLabel, onSave, fields, editing }
@@ -285,6 +285,7 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fie
   ta.className = "json-editor";
   ta.autocomplete = "off";
   ta.spellcheck = false;
+  ta.readOnly = !onSave;
   ta.setAttribute("aria-label", "Configuration as JSON");
 
   const err = document.createElement("div");
@@ -301,7 +302,7 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fie
   // The form edits this in place; the JSON view replaces it when it is left.
   let config = structuredClone(value);
   let inForm = !!fields;
-  const cfgForm = fields && buildConfigForm(fields, editing);
+  const cfgForm = fields && buildConfigForm(fields, { editing, readOnly: !onSave });
   if (cfgForm) body.append(cfgForm.el);
   body.append(ta, err);
 
@@ -370,8 +371,9 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fie
     err.hidden = true;
   });
 
-  const cancel = footButton(foot, "Cancel");
+  const cancel = footButton(foot, onSave ? "Cancel" : "Close");
   const save = footButton(foot, saveLabel, { className: "primary", type: "submit" });
+  save.hidden = save.disabled = !onSave;
 
   cancel.addEventListener("click", () => finish(undefined));
 
@@ -401,6 +403,6 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fie
 
   render();
   dialog.showModal();
-  (inForm ? cfgForm.el.querySelector("input:enabled, textarea:enabled") : ta).focus();
+  (inForm ? cfgForm.el.querySelector("input:enabled, textarea:enabled") || cancel : ta).focus();
   return dialog;
 }
