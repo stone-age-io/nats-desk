@@ -58,7 +58,7 @@ func (a *API) streamInfo(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) createStream(w http.ResponseWriter, r *http.Request) {
 	var cfg jetstream.StreamConfig
-	if !decode(w, r, &cfg) {
+	if !decodeConfig(w, r, &cfg) {
 		return
 	}
 	if cfg.Name == "" {
@@ -74,7 +74,7 @@ func (a *API) createStream(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) updateStream(w http.ResponseWriter, r *http.Request) {
 	var cfg jetstream.StreamConfig
-	if !decode(w, r, &cfg) {
+	if !decodeConfig(w, r, &cfg) {
 		return
 	}
 	if cfg.Name == "" {
@@ -184,7 +184,7 @@ func (a *API) consumerInfo(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) createConsumer(w http.ResponseWriter, r *http.Request) {
 	var cfg jetstream.ConsumerConfig
-	if !decode(w, r, &cfg) {
+	if !decodeConfig(w, r, &cfg) {
 		return
 	}
 	if err := a.mgr.CreateConsumer(r.Context(), r.PathValue("name"), cfg); err != nil {
@@ -196,7 +196,7 @@ func (a *API) createConsumer(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) updateConsumer(w http.ResponseWriter, r *http.Request) {
 	var cfg jetstream.ConsumerConfig
-	if !decode(w, r, &cfg) {
+	if !decodeConfig(w, r, &cfg) {
 		return
 	}
 	if err := a.mgr.UpdateConsumer(r.Context(), r.PathValue("name"), cfg); err != nil {

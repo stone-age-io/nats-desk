@@ -4,12 +4,19 @@
 package api
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -102,6 +109,52 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
+}
+
+// decodeConfig reads a stream, bucket or consumer config that someone may have
+// typed as JSON. Unlike decode it refuses a field it does not know, because a
+// misspelt limit would otherwise be dropped and the stream made without it.
+func decodeConfig(w http.ResponseWriter, r *http.Request, dst any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
+	if err == nil {
+		err = strictUnmarshal(body, dst)
+	}
+	if err != nil {
+		fail(w, fmt.Errorf("invalid configuration: %w", err))
+		return false
+	}
+	return true
+}
+
+func strictUnmarshal(body []byte, dst any) error {
+	strict := func(b []byte, dst any) error {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.DisallowUnknownFields()
+		return dec.Decode(dst)
+	}
+	err := strict(body, dst)
+	if err == nil {
+		return nil
+	}
+
+	// nats.go's enum types say which value they refused but not where it was,
+	// so try the fields one at a time to find out.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		one, _ := json.Marshal(map[string]json.RawMessage{name: fields[name]})
+		ferr := strict(one, reflect.New(reflect.TypeOf(dst).Elem()).Interface())
+		if ferr == nil {
+			continue
+		}
+		if strings.HasPrefix(ferr.Error(), "json: unknown field") {
+			return errors.New(strings.TrimPrefix(ferr.Error(), "json: "))
+		}
+		return fmt.Errorf("%q cannot be %s", name, fields[name])
+	}
+	return err
 }
 
 // ============================================================================

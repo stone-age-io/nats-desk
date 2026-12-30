@@ -14,6 +14,7 @@ import * as ui from "./ui.js";
 import * as nats from "./api.js";
 import * as storage from "./storage.js";
 import * as dlg from "./dialogs.js";
+import { STREAM_FIELDS, KV_FIELDS } from "./configform.js";
 import * as topology from "./topology.js";
 import { initPaneSplitters } from "./splitters.js";
 
@@ -2504,12 +2505,14 @@ els.btnKvFormat.addEventListener("click", () => formatInto(els.kvValueInput));
 function handleKvCreate() {
   dlg.jsonDialog({
     title: "Create KV bucket",
-    hint: "Bucket configuration. Only `bucket` is required.",
     saveLabel: "Create",
+    fields: KV_FIELDS,
     value: {
-      bucket: "new-bucket",
-      description: "My KV Bucket",
+      bucket: "",
       history: 5,
+      ttl: 0,
+      max_bytes: -1,
+      max_value_size: -1,
       storage: "file",
       num_replicas: 1,
     },
@@ -2532,18 +2535,14 @@ async function handleKvEdit() {
     const status = await nats.getKvStatus(bucket);
     dlg.jsonDialog({
       title: `Edit bucket: ${bucket}`,
-      hint: "Some fields cannot be changed after creation; the server will reject those.",
-      value: {
-        bucket: status.bucket,
-        description: status.description,
-        history: status.history,
-        ttl: status.ttl,
-        max_bytes: status.max_bytes,
-        max_value_size: status.max_value_size,
-        storage: status.storage,
-        num_replicas: status.num_replicas,
-      },
+      hint: "The server may still refuse some changes to an existing bucket.",
+      fields: KV_FIELDS,
+      editing: true,
+      value: status.config,
       onSave: async (config) => {
+        // An update goes to whatever the config names, which in the JSON view
+        // can be edited into another bucket.
+        if (config.bucket !== bucket) throw new Error("A bucket cannot be renamed.");
         await nats.updateKvBucket(config);
         ui.showToast(`Bucket ${bucket} updated`, "success");
       },
@@ -2994,12 +2993,13 @@ els.kvBucketFilter.addEventListener("input", () => ui.filterList(els.kvBucketFil
 function handleStreamCreate() {
   dlg.jsonDialog({
     title: "Create stream",
-    hint: "Stream configuration. `name` and `subjects` are the essentials.",
     saveLabel: "Create",
+    fields: STREAM_FIELDS,
+    // No duplicate_window: the server's default shrinks to fit a short
+    // max_age, where an explicit 2m would be refused.
     value: {
-      name: "NEW_STREAM",
-      description: "Stream Description",
-      subjects: ["events.>"],
+      name: "",
+      subjects: [],
       retention: "limits",
       max_msgs: -1,
       max_bytes: -1,
@@ -3007,7 +3007,6 @@ function handleStreamCreate() {
       discard: "old",
       storage: "file",
       num_replicas: 1,
-      duplicate_window: 120000000000,
     },
     onSave: async (config) => {
       await nats.createStream(config);
@@ -3029,9 +3028,13 @@ async function handleStreamEdit() {
     if (appState.currentStream !== name) return; // picked another meanwhile
     dlg.jsonDialog({
       title: `Edit stream: ${name}`,
-      hint: "Some fields are immutable after creation; the server will reject those.",
+      hint: "The server may still refuse some changes to an existing stream.",
+      fields: STREAM_FIELDS,
+      editing: true,
       value: info.config,
       onSave: async (config) => {
+        // As for buckets: another name would change that stream instead.
+        if (config.name !== name) throw new Error("A stream cannot be renamed.");
         await nats.updateStream(config);
         ui.showToast(`Stream ${name} updated`, "success");
         selectStreamWrapper(name);

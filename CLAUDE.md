@@ -94,6 +94,7 @@ nats-desk/
 │   ├── dist/                   # the built app - committed, see below
 │   ├── api.js                  # replaces the old nats-client.js
 │   ├── main.js ui.js dom.js dialogs.js splitters.js utils.js storage.js
+│   ├── configform.js           # the form half of the stream and bucket dialogs
 │   ├── index.html style.css
 │   └── public/                 # manifest.json, icons, sw.js, offline.html
 ├── internal/
@@ -884,6 +885,35 @@ only the lowercase `"file"`, so reporting the String() form produced a config
 the edit dialog could show and the server would then reject on save. Marshal
 the value itself and both directions agree.
 
+**The stream and bucket dialogs are a form and JSON over one object.** The
+form does not own the config. A field writes its own key when it is edited and
+touches nothing else, so whatever the form has no field for survives, and a
+line under the form names it. That is what makes a form safe here, where the
+context editor stays JSON only. `frontend/configform.js` has the fields. Keep
+nested settings (mirror, sources, placement, republish) out of it. Details:
+
+- Durations and sizes are typed with units (`7d`, `10GB`) and shown in the
+  largest unit that divides exactly, so nothing on screen is rounded. A
+  duration with no unit is refused, because the JSON counts nanoseconds.
+- Leaving the form is refused while a field has an error. The config still
+  holds the value from before it, and the JSON would show that as current.
+- A value a dropdown does not list (two replicas) is added to it, or the form
+  would show a setting the config does not have.
+- An update goes to whatever stream or bucket the config names, so an edit that
+  changes the name is refused in the page. In JSON it could otherwise
+  overwrite another stream's config.
+- A new stream carries no `duplicate_window`. The server's default shrinks to
+  fit a short `max_age`; an explicit 2m is refused.
+
+**A bucket update replaces the whole config, so `KvStatus` returns all of it.**
+It used to list fields by hand and left out compression, republish and others,
+and changing a description turned compression off.
+
+**Config endpoints refuse a field they do not know** (`decodeConfig`). A
+misspelt `max_msgs` used to be dropped, and the stream was made unlimited with
+a success message. It also names the field when an enum value is wrong, which
+nats.go's own error does not.
+
 **KV keys can contain "/".** The routes use `{key...}` trailing wildcards, and
 the client encodes each slash-separated segment individually, so
 `config/db/host` keeps its structure while everything else is escaped.
@@ -1086,7 +1116,8 @@ key changes never being dropped on the way to the browser, one window's
 bucket never redirecting another's writes or ending its watch, the same for
 stream tails, a message fetch not waiting for messages that do not exist, our
 stream consumers not outliving their use,
-request scatter-gather, dropping a replaced connection's status reports, the
+a bucket edit keeping the settings it did not touch, config errors naming the
+field, request scatter-gather, dropping a replaced connection's status reports, the
 batching/drop accounting, the context editor's round-trip fidelity, creating
 a context (where its creds land, never overwriting, cleaning up), the
 monitoring rate arithmetic, folding STATSZ route pools into one link per peer

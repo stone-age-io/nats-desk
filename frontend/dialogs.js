@@ -16,6 +16,7 @@
 // 'close' event. The close listener only exists to catch Escape and the
 // backdrop, so a promise never depends on when that event is delivered.
 
+import { buildConfigForm } from "./configform.js";
 import * as utils from "./utils.js";
 
 // ============================================================================
@@ -27,7 +28,7 @@ import * as utils from "./utils.js";
  *
  * @param {string} title
  * @param {object} opts - { narrow, onSettle, cancelValue }
- * @returns {{dialog, form, body, foot, finish}}
+ * @returns {{dialog, form, head, body, foot, finish}}
  */
 function shell(title, { narrow = false, onSettle = () => {}, cancelValue } = {}) {
   const dialog = document.createElement("dialog");
@@ -84,7 +85,7 @@ function shell(title, { narrow = false, onSettle = () => {}, cancelValue } = {})
   // Backstop for any close we did not initiate (backdrop, programmatic close)
   dialog.addEventListener("close", () => finish(cancelValue));
 
-  return { dialog, form, body, foot, finish };
+  return { dialog, form, head, body, foot, finish };
 }
 
 /**
@@ -259,16 +260,19 @@ export function infoDialog({ title, text }) {
 }
 
 /**
- * JSON configuration editor, shared by streams, KV buckets and consumers.
+ * Configuration editor, shared by streams, KV buckets, consumers and contexts.
  *
- * `onSave` receives the parsed object. If it throws, the dialog stays open and
- * shows the error inline, so a rejected config can be corrected without
- * retyping it.
+ * With `fields` it opens as a form, with JSON as its other view. Both edit the
+ * same object: leaving the form shows exactly what it made, and leaving JSON
+ * needs JSON that parses. Without `fields` it is JSON only.
  *
- * @param {object} opts - { title, hint, value, saveLabel, onSave }
+ * `onSave` receives the config. If it throws, the dialog stays open and shows
+ * the error inline, so a rejected config can be corrected without retyping it.
+ *
+ * @param {object} opts - { title, hint, value, saveLabel, onSave, fields, editing }
  */
-export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave }) {
-  const { dialog, form, body, foot, finish } = shell(title);
+export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fields, editing = false }) {
+  const { dialog, form, head, body, foot, finish } = shell(title);
 
   if (hint) {
     const h = document.createElement("div");
@@ -279,15 +283,87 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave }) {
 
   const ta = document.createElement("textarea");
   ta.className = "json-editor";
-  ta.value = JSON.stringify(value, null, 2);
   ta.autocomplete = "off";
   ta.spellcheck = false;
-  body.append(ta);
+  ta.setAttribute("aria-label", "Configuration as JSON");
 
   const err = document.createElement("div");
   err.className = "dialog-error";
   err.hidden = true;
-  body.append(err);
+  err.setAttribute("role", "alert");
+
+  const showError = (msg) => {
+    err.textContent = msg;
+    err.hidden = false;
+    err.scrollIntoView({ block: "nearest" });
+  };
+
+  // The form edits this in place; the JSON view replaces it when it is left.
+  let config = structuredClone(value);
+  let inForm = !!fields;
+  const cfgForm = fields && buildConfigForm(fields, editing);
+  if (cfgForm) body.append(cfgForm.el);
+  body.append(ta, err);
+
+  /** The JSON view's object, or null with the reason on screen. */
+  function parseJson() {
+    let parsed;
+    try {
+      parsed = JSON.parse(ta.value);
+    } catch (e) {
+      showError(`Invalid JSON - ${e.message}`);
+      return null;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      showError("The configuration must be a JSON object.");
+      return null;
+    }
+    return parsed;
+  }
+
+  function render() {
+    if (inForm) cfgForm.load(config);
+    else ta.value = JSON.stringify(config, null, 2);
+    utils.validateJsonInput(ta);
+    if (cfgForm) cfgForm.el.hidden = !inForm;
+    ta.hidden = inForm;
+    err.hidden = true;
+  }
+
+  if (cfgForm) {
+    const toggle = document.createElement("div");
+    toggle.className = "view-toggle push-right";
+    const buttons = ["Form", "JSON"].map((label) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sm-btn";
+      btn.textContent = label;
+      toggle.append(btn);
+      return btn;
+    });
+    const mark = () => buttons.forEach((b, i) => {
+      const on = (i === 0) === inForm;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    const switchTo = (wantForm) => {
+      if (wantForm === inForm) return;
+      if (wantForm) {
+        const parsed = parseJson();
+        if (!parsed) return;
+        config = parsed;
+      } else if (!cfgForm.check(false)) {
+        return; // the JSON would quietly show the value before the bad one
+      }
+      inForm = wantForm;
+      render();
+      mark();
+    };
+    buttons[0].addEventListener("click", () => switchTo(true));
+    buttons[1].addEventListener("click", () => switchTo(false));
+    head.lastElementChild.before(toggle);
+    mark();
+  }
 
   ta.addEventListener("input", () => {
     utils.validateJsonInput(ta);
@@ -295,33 +371,25 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave }) {
   });
 
   const cancel = footButton(foot, "Cancel");
-  const save = footButton(foot, saveLabel, { className: "primary" });
-
-  const showError = (msg) => {
-    err.textContent = msg;
-    err.hidden = false;
-  };
+  const save = footButton(foot, saveLabel, { className: "primary", type: "submit" });
 
   cancel.addEventListener("click", () => finish(undefined));
 
-  save.addEventListener("click", async () => {
-    if (!utils.validateJsonInput(ta)) {
-      showError("Invalid JSON - check for trailing commas or unquoted keys.");
-      return;
-    }
-
-    let parsed;
-    try {
-      parsed = JSON.parse(ta.value);
-    } catch (e) {
-      showError(e.message);
-      return;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (save.disabled) return;
+    if (inForm) {
+      if (!cfgForm.check()) return;
+    } else {
+      const parsed = parseJson();
+      if (!parsed) return;
+      config = parsed;
     }
 
     save.disabled = true;
     save.textContent = "Saving…";
     try {
-      await onSave(parsed);
+      await onSave(config);
       finish(undefined);
     } catch (e) {
       showError(e.message || String(e));
@@ -331,7 +399,8 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave }) {
     }
   });
 
+  render();
   dialog.showModal();
-  ta.focus();
+  (inForm ? cfgForm.el.querySelector("input:enabled, textarea:enabled") : ta).focus();
   return dialog;
 }

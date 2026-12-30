@@ -45,7 +45,7 @@ func (a *API) kvBuckets(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) kvCreateBucket(w http.ResponseWriter, r *http.Request) {
 	var cfg jetstream.KeyValueConfig
-	if !decode(w, r, &cfg) {
+	if !decodeConfig(w, r, &cfg) {
 		return
 	}
 	if cfg.Bucket == "" {
@@ -61,7 +61,7 @@ func (a *API) kvCreateBucket(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) kvUpdateBucket(w http.ResponseWriter, r *http.Request) {
 	var cfg jetstream.KeyValueConfig
-	if !decode(w, r, &cfg) {
+	if !decodeConfig(w, r, &cfg) {
 		return
 	}
 	if cfg.Bucket == "" {

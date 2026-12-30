@@ -125,12 +125,26 @@ func (m *Manager) OpenKvBucket(ctx context.Context, bucket string) error {
 	return err
 }
 
+// KvBucketStatus is a bucket's configuration and size.
+type KvBucketStatus struct {
+	Config KvBucketConfig `json:"config"`
+	Values uint64         `json:"values"`
+	Bytes  uint64         `json:"bytes"`
+}
+
+// KvBucketConfig is the library's config with storage always spelled out. Its
+// own tag has omitempty, and file storage is the zero value, so a file bucket
+// would otherwise not say what it is.
+type KvBucketConfig struct {
+	jetstream.KeyValueConfig
+	Storage jetstream.StorageType `json:"storage"`
+}
+
 // KvStatus reports a bucket's configuration and size.
 //
-// The shape is the server's own KeyValueConfig field names plus a few
-// read-only counters, so what the JSON editor shows is what the server
-// actually stores - not a translation the UI invented.
-func (m *Manager) KvStatus(ctx context.Context, bucket string) (map[string]any, error) {
+// The config is the whole of it, because an update replaces the whole of it:
+// a field left out here is one the next edit silently resets.
+func (m *Manager) KvStatus(ctx context.Context, bucket string) (*KvBucketStatus, error) {
 	kv, err := m.kvHandle(ctx, bucket)
 	if err != nil {
 		return nil, err
@@ -140,21 +154,10 @@ func (m *Manager) KvStatus(ctx context.Context, bucket string) (map[string]any, 
 		return nil, fmt.Errorf("failed to read bucket status: %w", err)
 	}
 	cfg := st.Config()
-	return map[string]any{
-		"bucket":         cfg.Bucket,
-		"description":    cfg.Description,
-		"history":        cfg.History,
-		"ttl":            cfg.TTL,
-		"max_bytes":      cfg.MaxBytes,
-		"max_value_size": cfg.MaxValueSize,
-		"storage":        cfg.Storage,
-		"num_replicas":   cfg.Replicas,
-		"compression":    cfg.Compression,
-
-		// Read-only, shown but not editable.
-		"values":     st.Values(),
-		"bytes":      st.Bytes(),
-		"compressed": st.IsCompressed(),
+	return &KvBucketStatus{
+		Config: KvBucketConfig{KeyValueConfig: cfg, Storage: cfg.Storage},
+		Values: st.Values(),
+		Bytes:  st.Bytes(),
 	}, nil
 }
 

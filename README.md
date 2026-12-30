@@ -112,8 +112,7 @@ saved settings stay on the old one. Pick a port once.
   already at the live edge
 
 ### JetStream KV
-- **Buckets:** create, edit and delete, editing the server's own config fields
-  rather than a translation layer
+- **Buckets:** create, edit and delete, through a form or the full JSON config
 - **Keys:** get, put, delete, and **purge** (purge also drops revision history)
 - **History:** every revision of a key, newest first
 - **Live watch:** the key list updates as other clients add and remove keys
@@ -130,7 +129,8 @@ saved settings stay on the old one. Pick a port once.
   not quietly change what every other NATS tool on the machine uses
 
 ### JetStream streams
-- **Streams:** list, create, edit and delete; purge messages
+- **Streams:** list, create, edit and delete; purge messages. The form covers
+  the common settings (`7d`, `10GB`), and its JSON view has all of them
 - **Consumers:** full config view and edit, with pending/waiting/ack counts
 - **Message inspector:** fetch by sequence range with an optional subject
   filter, as a single batch rather than one request per message

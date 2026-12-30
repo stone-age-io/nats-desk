@@ -1366,6 +1366,22 @@ dialog.app-dialog::backdrop { background: rgba(0,0,0,0.65); backdrop-filter: blu
   overflow-wrap: normal; overflow-x: auto;
 }
 
+/* .active's usual grey is all but the dialog's own background */
+.dialog-head .view-toggle .active { background: var(--border); }
+
+/* The form half of a stream or bucket dialog */
+.config-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3) var(--s4); }
+.config-grid > * { min-width: 0; }
+.config-grid > .wide { grid-column: 1 / -1; }
+.config-grid :is(input, select, textarea) { margin: 0; }
+.config-grid textarea { min-height: 54px; }
+.config-error { color: var(--danger); font-size: 0.72rem; margin-top: var(--s1); }
+.config-more { margin-top: var(--s4); }
+.config-more > summary { cursor: pointer; font-size: 0.78rem; color: var(--muted); }
+.config-more[open] > summary { margin-bottom: var(--s3); }
+.config-others { margin: var(--s4) 0 0; }
+@media (max-width: 520px) { .config-grid { grid-template-columns: 1fr; } }
+
 .dialog-error {
   color: var(--danger); font-size: 0.78rem;
   margin-top: var(--s2);
