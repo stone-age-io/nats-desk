@@ -69,6 +69,8 @@ const appState = {
   kvLoaded: null,
   // What we last put in the value editor. Anything else in it is the user's.
   kvValueSet: "",
+  // The loaded value that came from, bytes included, or null.
+  kvSource: null,
 
   // AsyncIterable streaming key change events. Must be stopped before
   // opening another bucket or the watcher leaks.
@@ -2655,7 +2657,7 @@ function clearKvEditor() {
   kvLoadSeq++;
   appState.kvLoaded = null;
   els.kvKeyInput.value = "";
-  setKvValue("");
+  setKvValue(null);
   els.kvValueHighlighter.textContent = "";
   els.kvRevLabel.textContent = "";
   els.kvHistoryCount.textContent = "0";
@@ -2731,18 +2733,36 @@ function setKvEditMode(isEdit) {
   }
 }
 
+/** True until the user changes what setKvValue put in the editor. */
+const kvValueUntouched = () => els.kvValueInput.value === appState.kvValueSet;
+
 /** Paint the read-only value pane from whatever is in the editor. */
 function renderKvValueView() {
+  if (appState.kvSource?.binary && kvValueUntouched()) {
+    els.kvValueHighlighter.textContent = appState.kvSource.value;
+    return;
+  }
   try {
-    els.kvValueHighlighter.innerHTML = utils.syntaxHighlight(JSON.parse(els.kvValueInput.value));
+    els.kvValueHighlighter.innerHTML = utils.syntaxHighlight(utils.prettyJson(els.kvValueInput.value));
   } catch {
     els.kvValueHighlighter.textContent = els.kvValueInput.value;
   }
 }
 
-/** Fill the value editor. Only the user's own typing goes around this. */
-function setKvValue(value) {
-  els.kvValueInput.value = value;
+/**
+ * Fill the value editor with a loaded value, or empty it with null. Only the
+ * user's own typing goes around this.
+ *
+ * The editor is not the value: JSON is reformatted in it, a textarea drops
+ * CRs, and binary cannot be shown in it at all. So the loaded value is kept,
+ * and a save that changed nothing writes those bytes back (see handleKvPut).
+ */
+function setKvValue(source) {
+  appState.kvSource = source;
+  els.kvValueInput.value = !source || source.binary ? "" : source.value;
+  els.kvValueInput.placeholder = source?.binary
+    ? "This value is binary and cannot be edited as text. Anything typed here replaces all of it."
+    : "Value";
   utils.formatJson(els.kvValueInput);
   appState.kvValueSet = els.kvValueInput.value;
 }
@@ -2752,7 +2772,7 @@ function setKvValue(value) {
  * there is none, or the user lets it go.
  */
 async function okToDropKvEdit() {
-  if (els.kvValueInput.value === appState.kvValueSet) return true;
+  if (kvValueUntouched()) return true;
   const key = appState.kvLoaded?.key || els.kvKeyInput.value.trim();
   return dlg.confirmDialog({
     title: "Discard changes?",
@@ -2776,7 +2796,7 @@ async function selectKeyWrapper(key) {
   const load = ++kvLoadSeq;
   ui.highlightKvKey(key);
   els.kvKeyInput.value = key;
-  setKvValue("");
+  setKvValue(null);
   els.kvValueHighlighter.textContent = "Loading…";
   els.kvRevLabel.textContent = "";
   appState.kvLoaded = null;
@@ -2785,7 +2805,7 @@ async function selectKeyWrapper(key) {
     const res = await nats.getKvValue(bucket, key);
     if (load !== kvLoadSeq) return;
     if (res) {
-      setKvValue(res.value);
+      setKvValue(res);
       setKvEditMode(false);
       els.kvRevLabel.textContent = `rev ${res.revision}`;
       appState.kvLoaded = { key, revision: res.revision };
@@ -2803,10 +2823,10 @@ async function selectKeyWrapper(key) {
       const isDelete = entry.operation === "DEL" || entry.operation === "PURGE";
 
       if (isDelete) {
-        setKvValue("");
+        setKvValue(null);
         els.kvValueHighlighter.textContent = "// [deleted revision]";
       } else {
-        setKvValue(entry.value);
+        setKvValue(entry);
         renderKvValueView();
       }
 
@@ -2819,7 +2839,7 @@ async function selectKeyWrapper(key) {
   } catch (e) {
     if (load !== kvLoadSeq) return;
     console.error("KV select key error:", e);
-    setKvValue("");
+    setKvValue(null);
     els.kvValueHighlighter.textContent = "";
     ui.setKvStatus(e.message, true);
     ui.showToast(e.message, "error");
@@ -2841,7 +2861,8 @@ async function handleKvGet() {
 }
 
 async function handleKvCopy() {
-  const val = els.kvValueInput.value;
+  const binary = appState.kvSource?.binary && kvValueUntouched();
+  const val = binary ? appState.kvSource.value : els.kvValueInput.value;
   if (!val) return;
 
   if (await utils.copyToClipboard(val)) {
@@ -2862,7 +2883,8 @@ async function handleKvPut() {
   // loaded counts as new, so the save refuses to replace one that exists.
   const loaded = appState.kvLoaded;
   const last = loaded && loaded.key === key ? loaded.revision : 0;
-  await saveKvValue(appState.currentKvBucket, key, els.kvValueInput.value, last);
+  const value = kvValueUntouched() && appState.kvSource ? appState.kvSource : els.kvValueInput.value;
+  await saveKvValue(appState.currentKvBucket, key, value, last);
 }
 
 /**
@@ -2928,7 +2950,7 @@ async function handleKvDelete() {
     // conflict with the revision this editor loaded before deleting it
     appState.kvLoaded = { key, revision: 0 };
     ui.setKvStatus(`Deleted '${key}'`);
-    setKvValue("");
+    setKvValue(null);
     els.kvValueHighlighter.textContent = "";
   } catch (e) {
     console.error("KV delete error:", e);
@@ -2956,7 +2978,7 @@ async function handleKvPurge() {
     if (appState.currentKvBucket !== bucket) return; // moved on meanwhile
     appState.kvLoaded = { key, revision: 0 };
     ui.setKvStatus(`Purged '${key}'`);
-    setKvValue("");
+    setKvValue(null);
     els.kvValueHighlighter.textContent = "";
     ui.setEmpty(els.kvHistoryList, "Key purged");
     els.kvHistoryCount.textContent = "0";

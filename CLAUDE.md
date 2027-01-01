@@ -874,6 +874,18 @@ Switching bucket empties the editor, because a value left on screen under
 another bucket's name is not that bucket's. Opening the *same* bucket again
 keeps it.
 
+**The KV editor shows a value; it is not the value.** Saving what was on
+screen once replaced a binary value with its own hex preview, and a JSON one
+with every large number rounded. `setKvValue` takes the loaded value with its
+bytes, and a save that changed nothing writes those bytes back. That covers
+restoring an old revision too. A binary value leaves the editor empty, so
+there is no preview text in it to save; typing replaces the whole value.
+
+**JSON is laid out by `prettyJson`, never by
+`JSON.stringify(JSON.parse(text))`.** The second rounds every integer past
+2^53, and a message viewer that shows the wrong ID is worse than one that
+shows raw text. `prettyJson` copies numbers as they were written.
+
 **`IgnoreDeletes` would break the key list.** The UI removes rows on DEL and
 PURGE, so those events have to arrive.
 

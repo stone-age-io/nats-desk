@@ -9,6 +9,44 @@
 // ============================================================================
 
 /**
+ * Pretty-print JSON text without changing what it says. Throws if it is not
+ * JSON.
+ *
+ * Not JSON.stringify(JSON.parse(text)): that puts every number through a
+ * double, so 1234567890123456789 comes back as 1234567890123456800. Here the
+ * numbers are copied as they were written. Strings are still decoded, so that
+ * "\u00e9" shows as é.
+ */
+export function prettyJson(text) {
+  JSON.parse(text); // only to check it
+
+  const tokens = text.match(/"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\],:]|[^\s{}[\],:"]+/g);
+  const out = [];
+  let depth = 0;
+  const newline = () => out.push("\n", "  ".repeat(depth));
+
+  tokens.forEach((t, i) => {
+    if (t === "{" || t === "[") {
+      out.push(t);
+      depth++;
+      if (tokens[i + 1] !== "}" && tokens[i + 1] !== "]") newline();
+    } else if (t === "}" || t === "]") {
+      depth--;
+      if (tokens[i - 1] !== "{" && tokens[i - 1] !== "[") newline();
+      out.push(t);
+    } else if (t === ",") {
+      out.push(t);
+      newline();
+    } else if (t === ":") {
+      out.push(": ");
+    } else {
+      out.push(t.includes("\\") ? JSON.stringify(JSON.parse(t)) : t);
+    }
+  });
+  return out.join("");
+}
+
+/**
  * Pretty-print a textarea's contents as JSON, in place.
  *
  * Returns null on success, or the parse error to report. NATS payloads and KV
@@ -23,7 +61,7 @@ export function formatJson(el) {
   const val = el.value.trim();
   if (!val) return "Nothing to format";
   try {
-    el.value = JSON.stringify(JSON.parse(val), null, 2);
+    el.value = prettyJson(val);
     return null;
   } catch (e) {
     return e.message;

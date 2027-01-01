@@ -559,7 +559,7 @@ function createStreamMsgDiv(m) {
   const pre = document.createElement("pre");
   pre.id = msgId;
   try {
-    pre.innerHTML = utils.syntaxHighlight(JSON.parse(m.data));
+    pre.innerHTML = utils.syntaxHighlight(utils.prettyJson(m.data));
   } catch {
     pre.textContent = m.data;
   }
@@ -904,7 +904,7 @@ export function renderServiceReply({ reply, error, ms }) {
     pre.id = msgId;
     if (data.length < MAX_PRETTY_SIZE) {
       try {
-        pre.innerHTML = utils.syntaxHighlight(JSON.parse(data));
+        pre.innerHTML = utils.syntaxHighlight(utils.prettyJson(data));
       } catch {
         pre.textContent = data;
       }
@@ -1026,7 +1026,7 @@ function createMessageDiv(subject, data, isRpc, msgHeaders, reply) {
   pre.id = msgId;
   if (data.length < MAX_PRETTY_SIZE) {
     try {
-      pre.innerHTML = utils.syntaxHighlight(JSON.parse(data));
+      pre.innerHTML = utils.syntaxHighlight(utils.prettyJson(data));
     } catch {
       pre.textContent = data;
     }

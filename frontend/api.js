@@ -42,15 +42,25 @@ function bytesToB64(bytes) {
  * Same contract as the old decodePayload: a string, or a hex preview.
  */
 function decodePayload(b64) {
-  if (b64 == null || b64 === "") return "";
-  const bytes = b64ToBytes(b64);
+  return decodeValue(b64).value;
+}
+
+/**
+ * The same, for a value that can be saved again. `value` is for display:
+ * when `binary` is set it is a hex preview and not the content. `raw` is the
+ * exact bytes, still base64, for putKvValue to write back.
+ */
+function decodeValue(b64) {
+  const raw = b64 || "";
+  const bytes = b64ToBytes(raw);
   try {
-    return strictDecoder.decode(bytes);
+    return { value: strictDecoder.decode(bytes), binary: false, raw };
   } catch {
     const preview = Array.from(bytes.slice(0, 64))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join(" ");
-    return `[Binary: ${bytes.length} bytes]\n${preview}${bytes.length > 64 ? " …" : ""}`;
+    const value = `[Binary: ${bytes.length} bytes]\n${preview}${bytes.length > 64 ? " …" : ""}`;
+    return { value, binary: true, raw };
   }
 }
 
@@ -613,7 +623,7 @@ export async function watchKvBucket(bucket, onChanges) {
 export async function getKvValue(bucket, key) {
   const res = await get(`${bucketPath(bucket)}/keys/${keyPath(key)}`);
   if (!res) return null;
-  return { value: decodePayload(res.value), revision: res.revision };
+  return { ...decodeValue(res.value), revision: res.revision };
 }
 
 export async function getKvHistory(bucket, key) {
@@ -621,7 +631,7 @@ export async function getKvHistory(bucket, key) {
   return (hist || []).map((e) => ({
     revision: e.revision,
     operation: e.operation,
-    value: e.value ? decodePayload(e.value) : null,
+    ...decodeValue(e.value),
     created: e.created,
   }));
 }
@@ -629,13 +639,16 @@ export async function getKvHistory(bucket, key) {
 /**
  * Write a key, conditionally.
  *
+ * `value` is text, or something getKvValue or getKvHistory returned, whose
+ * bytes are then written exactly as they were.
+ *
  * `lastRevision` is the revision the caller last saw: the write only lands if
  * the key is still there, and 0 means "only if the key does not exist". Leave
  * it null to write unconditionally. A refusal throws with `err.body.conflict`
  * set and `err.body.revision` holding where the key is now (0 if gone).
  */
 export async function putKvValue(bucket, key, value, lastRevision = null) {
-  const body = { value: bytesToB64(encoder.encode(value)) };
+  const body = { value: value.raw ?? bytesToB64(encoder.encode(value)) };
   if (lastRevision != null) body.lastRevision = lastRevision;
   return await call("PUT", `${bucketPath(bucket)}/keys/${keyPath(key)}`, body);
 }
