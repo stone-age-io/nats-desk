@@ -701,6 +701,9 @@ the model and the drawing. Details:
 - A client that gave no name is shown by its login, which CONNZ sends only when
   asked (`auth`). With a JWT the login is a public key and the name is in the JWT.
   `name_tag` is the account's name and not the user's.
+- A WebSocket client behind a proxy has the proxy's address, often 127.0.0.1. The
+  server reads `X-Forwarded-For` but puts it only in its own log, and its
+  `proxy_protocol` option is not for WebSocket. So the view says so instead.
 
 **An event row says who and why.** The backend always sent the whole event
 body; the row showed only the kind and the server. It now picks account, user,

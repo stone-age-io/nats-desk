@@ -263,7 +263,10 @@ function connectionRow(c, servers) {
   if (c.ours) name.append(" ", el("span", "badge badge-sub", "This app"));
   const up = el("td", "num", shortUptime(c.uptime));
   up.title = c.uptime || "";
-  return el("tr", "", name, el("td", "", `${c.ip}:${c.port}`),
+  const address = el("td", "", `${c.ip}:${c.port}`);
+  const via = { websocket: "WebSocket", mqtt: "MQTT" }[c.type];
+  if (via) address.append(" ", el("span", "acct-unnamed", via));
+  return el("tr", "", name, address,
     el("td", "num", count(c.subscriptions || 0)), el("td", "num", count(c.in_msgs || 0)),
     el("td", "num", count(c.out_msgs || 0)), el("td", "num", utils.formatBytes(c.pending_bytes || 0)),
     up, ...(servers > 1 ? [el("td", "", c.server)] : []));
@@ -315,6 +318,8 @@ function drawConnections(view) {
   return [
     section(title, el("p", "acct-text", plural(total, "connection")), ...slow,
       el("div", "acct-scroll", connectionTable(clients, servers)),
+      ...(clients.some((c) => c.type === "websocket") ? [el("p", "muted-xs",
+        "A WebSocket client that comes through a proxy has the proxy\u2019s address here. The server does not report the client\u2019s own.")] : []),
       ...(total > shown ? [el("p", "muted-xs", `Showing ${count(shown)} of ${count(total)}.` +
         (partial ? " The servers did not send them all, so sorting covers only those they did." : ""))] : [])),
     ...(links.length ? [section("Leaf node links", el("ul", "acct-links", ...links.map(drawLink)))] : []),
