@@ -182,6 +182,21 @@ export const CONSUMER_FIELDS = [
   { ...DESCRIPTION, more: true },
 ];
 
+/** What to purge from a stream. The keys are the server's purge request. */
+export const PURGE_FIELDS = [
+  { key: "filter", label: "Only this subject", kind: "text", wide: true, placeholder: "everything, or orders.eu.>" },
+  { key: "seq", label: "Only before sequence", kind: "count", placeholder: "no limit" },
+  { key: "keep", label: "Keep the newest", kind: "count", placeholder: "none" },
+];
+
+export const PAUSE_FIELDS = [
+  { key: "for", label: "Pause for", kind: "duration", required: true, wide: true, placeholder: "15m, 1h, 7d" },
+];
+
+export const RESET_FIELDS = [
+  { key: "seq", label: "Deliver from sequence", kind: "count", wide: true, placeholder: "just after the last acknowledged" },
+];
+
 const getField = (f, config) => (f.get ? f.get(config) : config[f.key]);
 function setField(f, config, v) {
   if (f.set) f.set(config, v);
@@ -230,6 +245,7 @@ export function buildConfigForm(fields, { editing, readOnly }) {
   const moreGrid = document.createElement("div");
   moreGrid.className = "config-grid";
   more.append(summary, moreGrid);
+  more.hidden = !fields.some((f) => f.more);
   const others = document.createElement("div");
   others.className = "dialog-hint config-others";
   el.append(main, more, others);

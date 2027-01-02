@@ -70,7 +70,7 @@ func TestMessageRangeDoesNotWait(t *testing.T) {
 		{"more than the cap", 1, 100, "", 5, 5, 5, 1},
 	} {
 		t0 := time.Now()
-		got, err := m.StreamMessageRange(context.Background(), "s", c.start, c.end, c.filter, c.max)
+		got, err := m.StreamMessageRange(context.Background(), "s", c.start, c.end, time.Time{}, c.filter, c.max)
 		took := time.Since(t0)
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
@@ -194,7 +194,7 @@ func TestConsumersDoNotLinger(t *testing.T) {
 	if len(tail) != 1 {
 		t.Fatalf("consumers with a tail running: %v", tail)
 	}
-	if _, err := m.StreamMessageRange(ctx, "s", 1, 1, "", 10); err != nil {
+	if _, err := m.StreamMessageRange(ctx, "s", 1, 1, time.Time{}, "", 10); err != nil {
 		t.Fatal(err)
 	}
 

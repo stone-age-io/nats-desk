@@ -258,10 +258,8 @@ export function addHeaderRow(key = "", value = "") {
 /** Replace all rows from a plain object. Always leaves one blank row to type in. */
 export function renderHeaderRows(obj) {
   els.headerRows.replaceChildren();
-  const entries = Object.entries(obj || {});
-  entries.forEach(([k, v]) => {
-    els.headerRows.append(headerRow(k, Array.isArray(v) ? v.join(", ") : String(v)));
-  });
+  const entries = Object.entries(obj || {}).flatMap(([k, v]) => [v].flat().map((one) => [k, String(one)]));
+  entries.forEach(([k, v]) => els.headerRows.append(headerRow(k, v)));
   if (entries.length === 0) els.headerRows.append(headerRow());
   updateHeaderCount();
 }
@@ -272,7 +270,9 @@ export function readHeaders() {
   els.headerRows.querySelectorAll(".header-row").forEach((row) => {
     const k = row.querySelector(".header-key").value.trim();
     const v = row.querySelector(".header-value").value;
-    if (k) out[k] = v;
+    if (!k) return;
+    // Two rows with one name are one header with two values
+    out[k] = Object.hasOwn(out, k) ? [out[k], v].flat() : v;
   });
   return out;
 }
@@ -284,7 +284,7 @@ export function readHeadersJson() {
 }
 
 export function updateHeaderCount() {
-  const n = Object.keys(readHeaders()).length;
+  const n = Object.values(readHeaders()).flat().length;
   els.headerCount.textContent = n;
   els.headerCount.hidden = n === 0;
 }
@@ -408,18 +408,59 @@ export function setKvStatus(msg, isErr = false) {
 // STREAMS
 // ============================================================================
 
+/** The stream behind a KV bucket or an object store. */
+const isBackingStream = (s) => /^(KV|OBJ)_/.test(s.config.name);
+
+const streamRow = (name) =>
+  [...els.streamList.querySelectorAll(".list-row")].find((r) => r.dataset.filter === name);
+
+const streamSize = (s) => `${s.state.messages.toLocaleString()} msg${s.state.messages === 1 ? "" : "s"} · ${utils.formatBytes(s.state.bytes)}`;
+
+/**
+ * The streams, each with its message count and size. Those behind KV buckets
+ * and object stores are left out unless asked for: a bucket is better looked at
+ * as a bucket, and on many servers they outnumber the rest.
+ */
 export function renderStreamList(list, onSelect) {
+  const backing = list.filter(isBackingStream).length;
+  els.streamBackingRow.hidden = backing === 0;
+  els.streamBackingCount.textContent = backing;
+
+  const shown = els.streamBackingChk.checked ? list : list.filter((s) => !isBackingStream(s));
   els.streamList.replaceChildren();
-  if (list.length === 0) {
-    setEmpty(els.streamList, "No streams found");
+  if (shown.length === 0) {
+    setEmpty(els.streamList, backing ? "Only KV and object stores here" : "No streams found");
     return;
   }
-  list.forEach((s) => els.streamList.append(listRow(s.config.name, onSelect)));
+  shown.forEach((s) => {
+    const row = listRow(s.config.name, () => onSelect(s.config.name));
+    row.dataset.filter = s.config.name;
+    const size = document.createElement("span");
+    size.className = "row-meta";
+    size.textContent = streamSize(s);
+    row.append(size);
+    els.streamList.append(row);
+  });
 }
 
 export function highlightStream(name) {
-  const rows = [...els.streamList.querySelectorAll(".list-row")];
-  activateRow(els.streamList, rows.find((r) => r.textContent === name));
+  activateRow(els.streamList, streamRow(name));
+}
+
+/** Bring a stream's row up to date with an answer that is newer than the list. */
+export function updateStreamRow(info) {
+  const size = streamRow(info.config.name)?.querySelector(".row-meta");
+  if (size) size.textContent = streamSize(info);
+}
+
+/** Small button for a consumer or message row; main.js handles the click. */
+function actionButton(text, title, className, data) {
+  const b = document.createElement("button");
+  b.className = className;
+  b.title = title;
+  b.textContent = text;
+  Object.assign(b.dataset, data);
+  return b;
 }
 
 export function renderStreamConsumers(consumers) {
@@ -459,6 +500,29 @@ export function renderStreamConsumers(consumers) {
     ack.textContent = `Ack ${c.num_ack_pending || 0}`;
     stats.append(pendingEl, waiting, ack);
 
+    const again = c.num_redelivered || 0;
+    if (again > 0) {
+      const el = document.createElement("span");
+      el.className = "hot";
+      el.textContent = `Redelivered ${again}`;
+      el.title = "Delivered more than once and still not acknowledged";
+      stats.append(el);
+    }
+    // Both times are the server's, so a wrong clock here changes nothing
+    const last = c.delivered?.last_active;
+    if (last && c.ts) {
+      const el = document.createElement("span");
+      el.textContent = `Delivered ${utils.formatAge(Math.max(0, new Date(c.ts) - new Date(last)))} ago`;
+      el.title = `Last delivery: ${new Date(last).toLocaleString()}`;
+      stats.append(el);
+    }
+    if (c.paused) {
+      const badge = document.createElement("span");
+      badge.className = "badge badge-hdr";
+      badge.textContent = `Paused, ${utils.formatAge((c.pause_remaining || 0) / 1e6)} left`;
+      name.append(" ", badge);
+    }
+
     const actions = document.createElement("div");
     actions.className = "consumer-actions";
     const edit = document.createElement("button");
@@ -471,7 +535,13 @@ export function renderStreamConsumers(consumers) {
     del.dataset.consumer = c.name;
     del.title = "Delete consumer";
     del.textContent = "✕";
-    actions.append(edit, del);
+    actions.append(
+      c.paused
+        ? actionButton("Resume", "Start delivering again now", "sm-btn consumer-resume", { consumer: c.name })
+        : actionButton("Pause", "Stop delivering for a while", "sm-btn consumer-pause", { consumer: c.name }),
+      actionButton("Reset", "Deliver messages again from an earlier point", "sm-btn consumer-reset", { consumer: c.name }),
+      edit, del,
+    );
 
     const right = document.createElement("div");
     right.className = "consumer-right";
@@ -521,10 +591,27 @@ function buildHeaderBlock(pairs) {
 // after a restart, so seq alone is not unique enough)
 let streamMsgCounter = 0;
 
+// What each message entry on screen was made from. The entry itself may show a
+// truncated payload, or JSON laid out differently from how it was sent.
+const entryMessages = new WeakMap();
+
+/** The message behind the entry an element is in, or undefined. */
+export function messageFor(el) {
+  return entryMessages.get(el.closest(".msg-entry, .stream-msg-entry"));
+}
+
+/**
+ * Not offered for a binary payload: the composer is text, and what is on
+ * screen is a hex preview that would be sent in place of the real bytes.
+ */
+const toComposerButton = () =>
+  actionButton("To composer", "Load this message into the composer, to change or send again", "msg-action to-composer", {});
+
 /** Build one stream message entry. Shared by range loading and live tail. */
 function createStreamMsgDiv(m) {
   const div = document.createElement("div");
   div.className = "stream-msg-entry";
+  entryMessages.set(div, m);
 
   const msgId = `stream-msg-${streamMsgCounter++}`;
 
@@ -535,7 +622,11 @@ function createStreamMsgDiv(m) {
   const when = document.createElement("span");
   when.className = "when";
   when.textContent = new Date(m.time).toLocaleString();
-  head.append(seq, when);
+  const actions = document.createElement("span");
+  actions.className = "msg-actions push-right";
+  if (!m.binary) actions.append(toComposerButton());
+  actions.append(actionButton("Delete", "Delete this message from the stream", "msg-action delete-msg", {}));
+  head.append(seq, actions, when);
 
   const subject = document.createElement("div");
   subject.className = "stream-msg-subject";
@@ -960,9 +1051,10 @@ function addToLogHistory(subject, rawData, isRpc, headers, reply) {
   if (logHistory.length > MAX_LOG_HISTORY) logHistory.shift();
 }
 
-function createMessageDiv(subject, data, isRpc, msgHeaders, reply) {
+function createMessageDiv(subject, data, isRpc, msgHeaders, reply, binary) {
   const div = document.createElement("div");
   div.className = "msg-entry";
+  entryMessages.set(div, { subject, data, headers: msgHeaders });
 
   // Respect an active filter so incoming messages don't jump the list
   const filterText = els.logFilter.value.toLowerCase();
@@ -1007,6 +1099,9 @@ function createMessageDiv(subject, data, isRpc, msgHeaders, reply) {
     replyBtn.textContent = "Reply";
     actions.append(replyBtn);
   }
+
+  // A reply's subject is the inbox of a request that is over
+  if (!isRpc && !binary) actions.append(toComposerButton());
 
   const copy = document.createElement("button");
   copy.className = "copy-btn";
@@ -1111,12 +1206,12 @@ export function initializeLogScrollTracking() {
   els.btnJumpLatest.addEventListener("click", jumpToLatest);
 }
 
-export function renderMessage(subject, data, isRpc = false, msgHeaders = null, reply = "") {
+export function renderMessage(subject, data, isRpc = false, msgHeaders = null, reply = "", binary = false) {
   // RPC replies always render - they are a direct response to a user action
   if (isPaused && !isRpc) return;
 
   addToLogHistory(subject, data, isRpc, msgHeaders, reply);
-  insertLogEntry(createMessageDiv(subject, data, isRpc, msgHeaders, reply), true);
+  insertLogEntry(createMessageDiv(subject, data, isRpc, msgHeaders, reply, binary), true);
 }
 
 /**
@@ -1218,7 +1313,8 @@ export function filterList(inputElement, containerElement, childSelector = ".lis
  * for every row: 35 seconds a keystroke with 2500 keys.
  */
 function matchesFilter(el, term) {
-  return el.textContent.toLowerCase().includes(term);
+  // A row that shows more than its name is still found by name alone
+  return (el.dataset.filter ?? el.textContent).toLowerCase().includes(term);
 }
 
 // ============================================================================

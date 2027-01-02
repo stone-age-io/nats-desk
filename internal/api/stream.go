@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -21,6 +22,7 @@ func (a *API) registerStreams(route func(string, http.HandlerFunc)) {
 	route("DELETE /api/streams/{name}", a.deleteStream)
 	route("POST /api/streams/{name}/purge", a.purgeStream)
 	route("GET /api/streams/{name}/messages", a.streamMessages)
+	route("DELETE /api/streams/{name}/messages/{seq}", a.deleteStreamMsg)
 	route("POST /api/streams/{name}/tail", a.startTail)
 
 	// By ID, because every window can have a tail of its own, and two of them
@@ -32,6 +34,9 @@ func (a *API) registerStreams(route func(string, http.HandlerFunc)) {
 	route("GET /api/streams/{name}/consumers/{consumer}", a.consumerInfo)
 	route("PUT /api/streams/{name}/consumers/{consumer}", a.updateConsumer)
 	route("DELETE /api/streams/{name}/consumers/{consumer}", a.deleteConsumer)
+	route("POST /api/streams/{name}/consumers/{consumer}/pause", a.pauseConsumer)
+	route("POST /api/streams/{name}/consumers/{consumer}/resume", a.resumeConsumer)
+	route("POST /api/streams/{name}/consumers/{consumer}/reset", a.resetConsumer)
 }
 
 // ============================================================================
@@ -89,11 +94,17 @@ func (a *API) updateStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) purgeStream(w http.ResponseWriter, r *http.Request) {
-	if err := a.mgr.PurgeStream(r.Context(), r.PathValue("name")); err != nil {
+	// Strict, because a selector that was dropped would purge everything
+	var req jetstream.StreamPurgeRequest
+	if !decodeConfig(w, r, &req) {
+		return
+	}
+	n, err := a.mgr.PurgeStream(r.Context(), r.PathValue("name"), req)
+	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"purged": n})
 }
 
 func (a *API) deleteStream(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +128,16 @@ func (a *API) streamMessages(w http.ResponseWriter, r *http.Request) {
 		max = defaultMsgLimit
 	}
 
-	msgs, err := a.mgr.StreamMessageRange(r.Context(), r.PathValue("name"), start, end, q.Get("filter"), max)
+	var since time.Time
+	if s := q.Get("since"); s != "" {
+		var err error
+		if since, err = time.Parse(time.RFC3339, s); err != nil {
+			fail(w, errors.New("the start time is not a valid time"))
+			return
+		}
+	}
+
+	msgs, err := a.mgr.StreamMessageRange(r.Context(), r.PathValue("name"), start, end, since, q.Get("filter"), max)
 	if err != nil {
 		fail(w, err)
 		return
@@ -134,6 +154,19 @@ func (a *API) streamMessages(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) deleteStreamMsg(w http.ResponseWriter, r *http.Request) {
+	seq, err := strconv.ParseUint(r.PathValue("seq"), 10, 64)
+	if err != nil {
+		fail(w, errors.New("bad message sequence"))
+		return
+	}
+	if err := a.mgr.DeleteStreamMsg(r.Context(), r.PathValue("name"), seq); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (a *API) startTail(w http.ResponseWriter, r *http.Request) {
@@ -213,4 +246,41 @@ func (a *API) deleteConsumer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *API) pauseConsumer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		For time.Duration `json:"for"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := a.mgr.PauseConsumer(r.Context(), r.PathValue("name"), r.PathValue("consumer"), req.For); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *API) resumeConsumer(w http.ResponseWriter, r *http.Request) {
+	if err := a.mgr.ResumeConsumer(r.Context(), r.PathValue("name"), r.PathValue("consumer")); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *API) resetConsumer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Seq uint64 `json:"seq"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	seq, err := a.mgr.ResetConsumer(r.Context(), r.PathValue("name"), r.PathValue("consumer"), req.Seq)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"seq": seq})
 }

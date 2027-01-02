@@ -98,6 +98,10 @@ saved settings stay on the old one. Pick a port once.
 - **Publish** with payloads and headers; `Ctrl+Enter` to send
 - **Subscribe** with real-time logging, JSON formatting and syntax highlighting
 - **Request/Reply** with a configurable timeout
+- **Confirm stored** — have a publish wait for the JetStream stream that takes
+  it, and say where it went: `Stored in ORDERS as #1042`
+- **To composer** — load a logged or stored message back into the composer, with
+  its headers, to change it or send it again
 - **Templates** — save subject/payload/header sets, like a Postman collection
 - **Hide system subjects** — subscribing to `>` also picks up every `$JS`,
   `$SYS`, `$KV` and `_INBOX` message, which is rarely what "everything" means.
@@ -129,11 +133,16 @@ saved settings stay on the old one. Pick a port once.
   not quietly change what every other NATS tool on the machine uses
 
 ### JetStream streams
-- **Streams:** list, create, edit and delete; purge messages. The form covers
+- **Streams:** list with message counts and sizes, create, edit and delete. The
+  streams behind KV buckets and object stores are hidden until asked for. The form covers
   the common settings (`7d`, `10GB`), and its JSON view has all of them
 - **Consumers:** the same form and JSON views to create and edit, with
-  pending/waiting/ack counts
-- **Message inspector:** fetch by sequence range with an optional subject
+  pending/waiting/ack counts, redeliveries and the time of the last delivery
+- **Pause, resume and reset** a consumer. Pausing needs nats-server 2.11 or
+  later, and resetting 2.14
+- **Purge** everything, one subject, everything before a sequence, or all but
+  the newest few; or delete a single message
+- **Message inspector:** fetch by sequence range or from a point in time, with an optional subject
   filter, as a single batch rather than one request per message
 - **Live tail:** follow new messages as they arrive
 

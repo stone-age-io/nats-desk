@@ -131,6 +131,7 @@ export const els = {
   btnTemplateDelete: $("btnTemplateDelete"),
   pubSubject: $("pubSubject"),
   pubReply: $("pubReply"),
+  pubStored: $("pubStored"),
   pubPayload: $("pubPayload"),
   btnHeaderToggle: $("btnHeaderToggle"),
   headerContainer: $("headerContainer"),
@@ -189,6 +190,9 @@ export const els = {
   // --- Streams: list --------------------------------------------------------
   streamList: $("streamList"),
   streamFilter: $("streamFilter"),
+  streamBackingRow: $("streamBackingRow"),
+  streamBackingChk: $("streamBackingChk"),
+  streamBackingCount: $("streamBackingCount"),
   btnStreamCreate: $("btnStreamCreate"),
   btnStreamRefresh: $("btnStreamRefresh"),
 
@@ -249,6 +253,7 @@ export const els = {
   // --- Streams: messages ----------------------------------------------------
   msgStartSeq: $("msgStartSeq"),
   msgEndSeq: $("msgEndSeq"),
+  msgSince: $("msgSince"),
   msgSubjectFilter: $("msgSubjectFilter"),
   btnStreamViewMsgs: $("btnStreamViewMsgs"),
   btnStreamTail: $("btnStreamTail"),

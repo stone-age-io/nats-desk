@@ -14,7 +14,9 @@ import * as ui from "./ui.js";
 import * as nats from "./api.js";
 import * as storage from "./storage.js";
 import * as dlg from "./dialogs.js";
-import { STREAM_FIELDS, CONSUMER_FIELDS, KV_FIELDS } from "./configform.js";
+import {
+  STREAM_FIELDS, CONSUMER_FIELDS, KV_FIELDS, PURGE_FIELDS, PAUSE_FIELDS, RESET_FIELDS,
+} from "./configform.js";
 import * as topology from "./topology.js";
 import { initPaneSplitters } from "./splitters.js";
 
@@ -50,6 +52,10 @@ const ACCOUNT_NOT_CONNECTED = "Connect to NATS to see what your account can see 
 const appState = {
   // Name of the currently selected stream (string) or null
   currentStream: null,
+
+  // The last stream list, kept so that showing or hiding the KV and object
+  // store streams needs no new request
+  streams: [],
 
   // Key name -> its row in the list, for the currently watched bucket
   kvKeys: new Map(),
@@ -595,6 +601,8 @@ function resetDataPanels() {
   cleanupKvUi();
 
   appState.currentStream = null;
+  appState.streams = [];
+  els.streamBackingRow.hidden = true;
   els.streamDetailView.hidden = true;
   els.streamEmptyState.hidden = false;
 
@@ -2161,8 +2169,8 @@ els.creds.addEventListener("change", () => {
  *   should be saved: the exclusion only applies to some patterns
  */
 async function subscribeTo({ subject, queue = "", excludeSystem = false }, quiet = false) {
-  const res = await nats.subscribe(subject, (s, data, isRpc, headers, reply) => {
-    ui.renderMessage(s, data, isRpc, headers, reply);
+  const res = await nats.subscribe(subject, (s, data, isRpc, headers, reply, binary) => {
+    ui.renderMessage(s, data, isRpc, headers, reply, binary);
   }, { queue, excludeSystem });
 
   ui.addSubscription(res.id, res.subject, res.excludeSystem, res.queue || "");
@@ -2268,7 +2276,12 @@ syncExcludeSystemRow();
 // PUBLISH / REQUEST HANDLERS
 // ============================================================================
 
+// A publish that is waiting for a stream. A flag and not btnPub.disabled,
+// which says whether there is a connection.
+let storing = false;
+
 async function handlePublish() {
+  if (storing) return;
   const subj = els.pubSubject.value.trim();
   if (!subj) {
     ui.showToast("Enter a subject", "error");
@@ -2278,14 +2291,56 @@ async function handlePublish() {
   try {
     storage.addSubjectToHistory(subj);
     refreshHistoryUi();
+
+    if (els.pubStored.checked) {
+      storing = true;
+      els.btnPub.textContent = "…";
+      const ack = await nats.publishStored(subj, els.pubPayload.value, ui.readHeadersJson());
+      ui.showToast(
+        ack.duplicate
+          ? `Not stored again: same Nats-Msg-Id as #${ack.seq} in ${ack.stream}`
+          : `Stored in ${ack.stream} as #${ack.seq}`,
+        ack.duplicate ? "info" : "success",
+      );
+      els.btnPub.textContent = "Pub";
+      return;
+    }
+
     await nats.publish(subj, els.pubPayload.value, ui.readHeadersJson(), els.pubReply.value.trim());
 
     els.btnPub.textContent = "✓";
     setTimeout(() => (els.btnPub.textContent = "Pub"), 1000);
   } catch (err) {
     console.error("Publish error:", err);
+    els.btnPub.textContent = "Pub";
     ui.showToast(err.message, "error");
+  } finally {
+    storing = false;
   }
+}
+
+/** "Confirm stored" takes the reply subject for the stream's answer. */
+function setPubStored(on) {
+  els.pubStored.checked = on;
+  els.pubReply.disabled = on;
+}
+
+/**
+ * Put a logged or stored message in the composer. The reply-to is cleared
+ * for the same reason as in handleLogReply.
+ */
+function loadIntoComposer(m) {
+  els.pubSubject.value = m.subject;
+  els.pubReply.value = "";
+  els.pubPayload.value = m.data;
+  els.templateSelect.value = "";
+  ui.renderHeaderRows(m.headers);
+  // Always opened when there are any: one like Nats-Msg-Id changes what
+  // sending the message again does
+  setHeadersVisible(Object.keys(m.headers || {}).length > 0);
+  if (els.composer.classList.contains("is-collapsed")) handleComposerToggle();
+  ui.switchTab("msg");
+  els.pubPayload.focus();
 }
 
 async function handleRequest() {
@@ -2365,6 +2420,7 @@ function handleHeaderToggle() {
 
 els.btnPub.addEventListener("click", handlePublish);
 els.btnReq.addEventListener("click", handleRequest);
+els.pubStored.addEventListener("change", () => setPubStored(els.pubStored.checked));
 els.btnHeaderToggle.addEventListener("click", handleHeaderToggle);
 els.btnComposerToggle.addEventListener("click", handleComposerToggle);
 
@@ -2388,6 +2444,7 @@ function handleTemplateChange() {
 
   els.pubSubject.value = template.subject || "";
   els.pubReply.value = template.reply || "";
+  if (template.reply) setPubStored(false);
   els.pubPayload.value = template.payload || "";
   // Templates still store headers as a JSON string; fan it back out into rows
   let headerObj = {};
@@ -2465,6 +2522,7 @@ els.btnTemplateDelete.addEventListener("click", handleTemplateDelete);
 function handleLogReply(reply) {
   els.pubSubject.value = reply;
   els.pubReply.value = "";
+  setPubStored(false); // no stream takes an inbox
   if (els.composer.classList.contains("is-collapsed")) handleComposerToggle();
   els.pubPayload.focus();
 }
@@ -2472,6 +2530,7 @@ function handleLogReply(reply) {
 els.messages.addEventListener("click", (e) => {
   const btn = e.target.closest(".reply-btn");
   if (btn) handleLogReply(btn.dataset.reply);
+  else if (e.target.closest(".to-composer")) loadIntoComposer(ui.messageFor(e.target));
 });
 
 els.btnClear.addEventListener("click", () => ui.clearLogs());
@@ -3068,15 +3127,19 @@ async function handleStreamEdit() {
   }
 }
 
+function showStreamList() {
+  ui.renderStreamList(appState.streams, (name) => selectStreamWrapper(name));
+  if (els.streamFilter.value) ui.filterList(els.streamFilter, els.streamList);
+  if (appState.currentStream) ui.highlightStream(appState.currentStream);
+}
+
 async function loadStreamsWrapper() {
   ui.setEmpty(els.streamList, "Loading…");
   try {
     const list = await nats.getStreams();
     list.sort((a, b) => a.config.name.localeCompare(b.config.name));
-    ui.renderStreamList(list, (name) => selectStreamWrapper(name));
-
-    if (els.streamFilter.value) ui.filterList(els.streamFilter, els.streamList);
-    if (appState.currentStream) ui.highlightStream(appState.currentStream);
+    appState.streams = list;
+    showStreamList();
   } catch (e) {
     console.error("Load streams error:", e);
     ui.setEmpty(els.streamList, e.message, true);
@@ -3089,6 +3152,26 @@ async function loadStreamsWrapper() {
 // stream's details while Purge and Delete act on another.
 let streamLoadSeq = 0;
 let streamViewSeq = 0;
+
+/** Fill the overview, and the stream's row in the list, from a fresh answer. */
+function showStreamInfo(info) {
+  const { config: conf, state } = info;
+  els.streamNameTitle.textContent = conf.name;
+  els.streamCreated.textContent = `created ${new Date(info.created).toLocaleString()}`;
+  els.streamSubjects.textContent = (conf.subjects || []).join(", ") || "-";
+  els.streamStorage.textContent = conf.storage;
+  els.streamRetention.textContent = conf.retention;
+  els.streamMsgs.textContent = state.messages.toLocaleString();
+  els.streamBytes.textContent = utils.formatBytes(state.bytes);
+  els.streamFirstSeq.textContent = state.first_seq;
+  els.streamLastSeq.textContent = state.last_seq;
+  els.streamConsumerCount.textContent = state.consumer_count;
+  els.consumerTabCount.textContent = state.consumer_count;
+
+  const kept = appState.streams.findIndex((s) => s.config.name === conf.name);
+  if (kept >= 0) appState.streams[kept] = info;
+  ui.updateStreamRow(info);
+}
 
 async function selectStreamWrapper(name) {
   stopTailUi();
@@ -3104,24 +3187,15 @@ async function selectStreamWrapper(name) {
   try {
     const info = await nats.getStreamInfo(name);
     if (load !== streamLoadSeq || appState.currentStream !== name) return;
-    const { config: conf, state } = info;
-
-    els.streamNameTitle.textContent = conf.name;
-    els.streamCreated.textContent = `created ${new Date(info.created).toLocaleString()}`;
-    els.streamSubjects.textContent = (conf.subjects || []).join(", ") || "-";
-    els.streamStorage.textContent = conf.storage;
-    els.streamRetention.textContent = conf.retention;
-    els.streamMsgs.textContent = state.messages.toLocaleString();
-    els.streamBytes.textContent = utils.formatBytes(state.bytes);
-    els.streamFirstSeq.textContent = state.first_seq;
-    els.streamLastSeq.textContent = state.last_seq;
-    els.streamConsumerCount.textContent = state.consumer_count;
-    els.consumerTabCount.textContent = state.consumer_count;
+    const { state } = info;
+    showStreamInfo(info);
 
     // Default the message range to the last 50 sequences
     const start = Math.max(state.last_seq - 49, state.first_seq);
     els.msgEndSeq.value = state.last_seq;
     els.msgStartSeq.value = start > 0 ? start : 0;
+    els.msgSince.value = "";
+    syncMsgStart();
 
     els.streamDetailView.hidden = false;
 
@@ -3135,6 +3209,11 @@ async function selectStreamWrapper(name) {
   }
 }
 
+/** A start time replaces the start sequence, so only one of them is live. */
+function syncMsgStart() {
+  els.msgStartSeq.disabled = !!els.msgSince.value;
+}
+
 async function handleStreamViewMessages() {
   if (!appState.currentStream) return;
   stopTailUi();
@@ -3142,9 +3221,10 @@ async function handleStreamViewMessages() {
 
   const start = parseInt(els.msgStartSeq.value, 10) || 0;
   const end = parseInt(els.msgEndSeq.value, 10) || 0;
+  const since = els.msgSince.value ? new Date(els.msgSince.value).toISOString() : "";
   const subjectFilter = els.msgSubjectFilter.value.trim();
 
-  if (end < start) {
+  if (!since && end < start) {
     ui.showToast("End sequence cannot be less than start sequence", "error");
     return;
   }
@@ -3154,10 +3234,13 @@ async function handleStreamViewMessages() {
 
   try {
     const msgs = await nats.getStreamMessageRange(
-      appState.currentStream, start, end, subjectFilter, MAX_STREAM_MSG_FETCH
+      appState.currentStream, start, end, since, subjectFilter, MAX_STREAM_MSG_FETCH
     );
     if (view !== streamViewSeq) return;
     ui.renderStreamMessages(msgs);
+    if (msgs.length === MAX_STREAM_MSG_FETCH) {
+      ui.showToast(`Stopped at ${msgs.length} messages, the most one load shows`, "info");
+    }
     if (els.streamMsgFilter.value) {
       ui.filterList(els.streamMsgFilter, els.streamMsgContainer, ".stream-msg-entry");
     }
@@ -3249,24 +3332,68 @@ async function handleLoadConsumers() {
   }
 }
 
-async function handleStreamPurge() {
+/** What a purge request would remove, in words, for the confirmation. */
+function describePurge({ filter, seq, keep }) {
+  const which = filter ? `messages on '${filter}'` : "messages";
+  if (seq) return `all ${which} before sequence ${seq}`;
+  if (keep) return `all ${which} except the newest ${keep}`;
+  return `ALL ${which}`;
+}
+
+function handleStreamPurge() {
   if (!appState.currentStream) return;
   const name = appState.currentStream;
 
+  dlg.jsonDialog({
+    title: `Purge messages from ${name}`,
+    hint: "Leave everything blank to remove every message. The stream and its consumers stay.",
+    saveLabel: "Purge…",
+    fields: PURGE_FIELDS,
+    formOnly: true,
+    value: {},
+    onSave: async (select) => {
+      if (select.seq && select.keep) {
+        throw new Error("Use either a sequence or a number to keep, not both.");
+      }
+      const ok = await dlg.confirmDialog({
+        title: "Purge messages",
+        message: `Remove ${describePurge(select)} from '${name}'?\n\nThis cannot be undone.`,
+        confirmLabel: "Purge messages",
+        danger: true,
+      });
+      if (!ok) throw new Error("Nothing was purged.");
+
+      const n = await nats.purgeStream(name, select);
+      ui.showToast(
+        n ? `Purged ${n.toLocaleString()} message${n === 1 ? "" : "s"} from ${name}` : "No messages matched, so nothing was purged",
+        n ? "success" : "info",
+      );
+      if (appState.currentStream === name) selectStreamWrapper(name);
+    },
+  });
+}
+
+async function handleStreamMsgDelete(btn) {
+  const stream = appState.currentStream;
+  const m = ui.messageFor(btn);
+  if (!stream || !m) return;
+
   const ok = await dlg.confirmDialog({
-    title: "Purge stream messages",
-    message: `Purge ALL messages from '${name}'?\n\nThe stream and its consumers stay, but every stored message is removed. This cannot be undone.`,
-    confirmLabel: "Purge messages",
+    title: "Delete message",
+    message: `Delete message #${m.seq} on '${m.subject}' from '${stream}'?\n\nIts data is overwritten on disk. This cannot be undone.`,
+    confirmLabel: "Delete message",
     danger: true,
   });
   if (!ok) return;
 
   try {
-    await nats.purgeStream(name);
-    ui.showToast(`Stream '${name}' purged`, "success");
-    if (appState.currentStream === name) selectStreamWrapper(name);
+    await nats.deleteStreamMessage(stream, m.seq);
+    btn.closest(".stream-msg-entry").remove();
+    ui.showToast(`Message #${m.seq} deleted`, "success");
+    const info = await nats.getStreamInfo(stream);
+    if (appState.currentStream === stream) showStreamInfo(info);
   } catch (e) {
-    console.error("Stream purge error:", e);
+    console.error("Message delete error:", e);
     ui.showToast(e.message, "error");
   }
 }
@@ -3381,6 +3508,55 @@ async function handleConsumerDelete(consumerName) {
   }
 }
 
+function handleConsumerPause(consumerName) {
+  const stream = appState.currentStream;
+  if (!stream) return;
+  dlg.jsonDialog({
+    title: `Pause consumer: ${consumerName}`,
+    hint: "Delivery stops for everyone using this consumer, and starts again by itself when the time is up.",
+    saveLabel: "Pause",
+    fields: PAUSE_FIELDS,
+    formOnly: true,
+    value: {},
+    onSave: async (v) => {
+      await nats.pauseConsumer(stream, consumerName, v.for);
+      ui.showToast(`Consumer ${consumerName} paused`, "success");
+      handleLoadConsumers();
+    },
+  });
+}
+
+async function handleConsumerResume(consumerName) {
+  const stream = appState.currentStream;
+  if (!stream) return;
+  try {
+    await nats.resumeConsumer(stream, consumerName);
+    ui.showToast(`Consumer ${consumerName} resumed`, "success");
+    handleLoadConsumers();
+  } catch (e) {
+    console.error("Consumer resume error:", e);
+    ui.showToast(e.message, "error");
+  }
+}
+
+function handleConsumerReset(consumerName) {
+  const stream = appState.currentStream;
+  if (!stream) return;
+  dlg.jsonDialog({
+    title: `Reset consumer: ${consumerName}`,
+    hint: "Whoever uses this consumer gets every message from that point again, including ones already handled. Blank repeats only what was not acknowledged.",
+    saveLabel: "Reset",
+    fields: RESET_FIELDS,
+    formOnly: true,
+    value: {},
+    onSave: async (v) => {
+      const seq = await nats.resetConsumer(stream, consumerName, v.seq);
+      ui.showToast(`Consumer ${consumerName} now delivers from #${seq}`, "success");
+      handleLoadConsumers();
+    },
+  });
+}
+
 function setupConsumerEventDelegation() {
   els.consumerList.addEventListener("click", (e) => {
     const name = e.target.dataset.consumer;
@@ -3388,6 +3564,9 @@ function setupConsumerEventDelegation() {
 
     if (e.target.classList.contains("consumer-edit")) handleConsumerEdit(name);
     else if (e.target.classList.contains("consumer-delete")) handleConsumerDelete(name);
+    else if (e.target.classList.contains("consumer-pause")) handleConsumerPause(name);
+    else if (e.target.classList.contains("consumer-resume")) handleConsumerResume(name);
+    else if (e.target.classList.contains("consumer-reset")) handleConsumerReset(name);
   });
 }
 
@@ -3406,6 +3585,16 @@ els.btnConsumerCreate.addEventListener("click", handleConsumerCreate);
 els.btnStreamPurge.addEventListener("click", handleStreamPurge);
 els.btnStreamDelete.addEventListener("click", handleStreamDelete);
 els.streamFilter.addEventListener("input", () => ui.filterList(els.streamFilter, els.streamList));
+els.streamBackingChk.checked = storage.getShowBackingStreams();
+els.streamBackingChk.addEventListener("change", () => {
+  storage.setShowBackingStreams(els.streamBackingChk.checked);
+  showStreamList();
+});
+els.msgSince.addEventListener("input", syncMsgStart);
+els.streamMsgContainer.addEventListener("click", (e) => {
+  if (e.target.closest(".to-composer")) loadIntoComposer(ui.messageFor(e.target));
+  else if (e.target.closest(".delete-msg")) handleStreamMsgDelete(e.target.closest(".delete-msg"));
+});
 els.streamMsgFilter.addEventListener("input", () =>
   ui.filterList(els.streamMsgFilter, els.streamMsgContainer, ".stream-msg-entry")
 );

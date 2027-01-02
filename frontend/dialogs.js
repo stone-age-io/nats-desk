@@ -269,9 +269,11 @@ export function infoDialog({ title, text }) {
  * `onSave` receives the config; without one the dialog only shows it. If it throws, the dialog stays open and shows
  * the error inline, so a rejected config can be corrected without retyping it.
  *
- * @param {object} opts - { title, hint, value, saveLabel, onSave, fields, editing }
+ * `formOnly` leaves the JSON view out, for a question that is not a config.
+ *
+ * @param {object} opts - { title, hint, value, saveLabel, onSave, fields, editing, formOnly }
  */
-export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fields, editing = false }) {
+export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fields, editing = false, formOnly = false }) {
   const { dialog, form, head, body, foot, finish } = shell(title);
 
   if (hint) {
@@ -331,7 +333,7 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fie
     err.hidden = true;
   }
 
-  if (cfgForm) {
+  if (cfgForm && !formOnly) {
     const toggle = document.createElement("div");
     toggle.className = "view-toggle push-right";
     const buttons = ["Form", "JSON"].map((label) => {
@@ -389,7 +391,7 @@ export function jsonDialog({ title, hint, value, saveLabel = "Save", onSave, fie
     }
 
     save.disabled = true;
-    save.textContent = "Saving…";
+    save.textContent = formOnly ? "Working…" : "Saving…";
     try {
       await onSave(config);
       finish(undefined);

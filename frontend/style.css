@@ -957,6 +957,7 @@ input[type="file"]::file-selector-button:hover { background: #30363d; color: #ff
 .sm-input.timeout { width: 70px; text-align: center; flex-shrink: 0; }
 .sm-input.subj { width: 190px; }
 .sm-input.seq  { width: 78px; text-align: center; }
+.sm-input.since { width: 185px; color-scheme: dark; }
 .seq-group { display: flex; align-items: center; gap: var(--s1); }
 .dash { color: var(--muted-dim); }
 
@@ -1085,6 +1086,7 @@ button.disclosure.sm {
   font-size: 0.72rem; color: var(--muted); font-weight: 600;
 }
 .inline-field .timeout { width: 64px; }
+.inline-field input[type="checkbox"] { width: auto; margin: 0; }
 
 .composer-body #headerContainer { margin-top: var(--s2); }
 
@@ -1156,6 +1158,12 @@ button.disclosure.sm {
   color: var(--text); word-break: break-all;
   border-left: 3px solid transparent;
 }
+/* Something about the row, under its name and never part of the filter */
+.row-meta {
+  display: block; margin-top: 1px;
+  font-size: 0.68rem; font-weight: 400; color: var(--muted-dim);
+}
+.check-row.list-opt { margin: 0; padding: 5px 10px; border-bottom: 1px solid var(--border-soft); }
 .list-count {
   padding: 3px 10px; flex-shrink: 0;
   font-size: 0.7rem; color: var(--muted);
@@ -1207,7 +1215,7 @@ button.disclosure.sm {
    -------------------------------------------------------------------------- */
 
 .consumer-row {
-  display: flex; justify-content: space-between; align-items: center; gap: var(--s2);
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s2);
   padding: 8px 10px;
   border-bottom: 1px solid var(--border-soft);
   font-size: 0.78rem;
@@ -1218,11 +1226,11 @@ button.disclosure.sm {
 .consumer-name.ephemeral { color: var(--muted); }
 .consumer-stats {
   font-family: var(--mono); font-size: 0.72rem; color: var(--muted);
-  white-space: nowrap; display: flex; gap: var(--s2);
+  white-space: nowrap; display: flex; flex-wrap: wrap; gap: 2px var(--s2);
 }
 .consumer-stats .hot { color: var(--warn); }
 .consumer-actions { display: flex; gap: var(--s1); flex-shrink: 0; }
-.consumer-right { display: flex; align-items: center; gap: var(--s3); flex-shrink: 0; }
+.consumer-right { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }
 
 /* --------------------------------------------------------------------------
    MESSAGE ENTRIES (log + stream)
@@ -1283,7 +1291,7 @@ pre { margin: 0; color: #c9d1d9; white-space: pre-wrap; word-break: break-word; 
   font-size: 0.82rem; font-family: var(--mono);
 }
 .stream-msg-head {
-  display: flex; justify-content: space-between; align-items: center;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2);
   color: var(--accent); margin-bottom: var(--s1);
 }
 .stream-msg-head .when { color: var(--muted-dim); font-size: 0.9em; }

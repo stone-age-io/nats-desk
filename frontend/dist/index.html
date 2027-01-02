@@ -20,8 +20,8 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json"/>
-  <script type="module" crossorigin src="/assets/index-CdFHgqgI.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-D8sKwkvq.css">
+  <script type="module" crossorigin src="/assets/index-CF8FhxXE.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-CG5vymo0.css">
 </head>
 <body data-conn="disconnected">
 
@@ -289,6 +289,9 @@
                     <span id="headerCount" class="pill-count" hidden>0</span>
                   </button>
                   <button id="btnFormatPayload" class="sm-btn" title="Pretty-print the payload as JSON">Format</button>
+                  <label class="inline-field" title="Pub waits for a JetStream stream to confirm it kept the message, and says where. The stream answers on the reply subject, so Reply-to cannot be used with it.">
+                    <input type="checkbox" id="pubStored" /> Confirm stored
+                  </label>
                 </div>
                 <div class="composer-opts-group">
                   <label class="inline-field" title="Reply subject sent with Pub. Req always uses its own inbox.">
@@ -450,6 +453,11 @@
           </div>
           <input type="text" id="streamFilter" class="pane-filter" placeholder="Filter streams&#8230;"
                  autocorrect="off" autocapitalize="off" spellcheck="false" />
+          <label id="streamBackingRow" class="check-row compact list-opt" hidden
+                 title="Every KV bucket and object store keeps its data in a stream of its own">
+            <input type="checkbox" id="streamBackingChk" />
+            <span>Show KV and object stores (<span id="streamBackingCount">0</span>)</span>
+          </label>
           <div id="streamList" class="list-scroll"><div class="empty">Not connected</div></div>
         </div>
 
@@ -467,7 +475,7 @@
               </div>
               <div class="pane-actions">
                 <button id="btnStreamEdit" class="sm-btn">Edit config</button>
-                <button id="btnStreamPurge" class="sm-btn warn">Purge</button>
+                <button id="btnStreamPurge" class="sm-btn warn" title="Remove all messages, or only some">Purge&#8230;</button>
                 <button id="btnStreamDelete" class="sm-btn danger">Delete</button>
               </div>
             </div>
@@ -510,6 +518,10 @@
                   <span class="dash">&#8211;</span>
                   <input type="number" id="msgEndSeq" class="sm-input seq" placeholder="End" aria-label="End sequence" />
                 </span>
+                <label class="inline-field" title="Start at the first message stored at or after this time, instead of at a sequence">
+                  or from
+                  <input type="datetime-local" id="msgSince" class="sm-input since" step="1" />
+                </label>
                 <button id="btnStreamViewMsgs" class="sm-btn">Load</button>
                 <button id="btnStreamTail" class="sm-btn fixed-w-lg" title="Live-follow new messages">&#9654; Tail</button>
                 <button id="btnStreamClearMsgs" class="sm-btn">Clear</button>

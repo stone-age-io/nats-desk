@@ -277,7 +277,10 @@ function dispatch(frame) {
       break;
     case "msg": {
       const h = subHandlers.get(frame.subId);
-      if (h) h(frame.subject, decodePayload(frame.data), false, frame.headers || null, frame.reply || "");
+      if (h) {
+        const { value, binary } = decodeValue(frame.data);
+        h(frame.subject, value, false, frame.headers || null, frame.reply || "", binary);
+      }
       break;
     }
     case "gather": {
@@ -312,13 +315,7 @@ function dispatch(frame) {
       // Every window gets every tail's messages; another window's has an ID
       // that is not ours.
       if (tail && tail.id === frame.id) {
-        tail.onMsg({
-          seq: frame.seq,
-          subject: frame.subject,
-          data: decodePayload(frame.data),
-          time: frame.time,
-          headers: frame.headers || null,
-        });
+        tail.onMsg(toStreamMsg(frame));
       }
       break;
   }
@@ -468,6 +465,19 @@ export async function publish(subject, payload, headersJson, reply = "") {
     reply,
     data: bytesToB64(encoder.encode(payload)),
     headers: parseHeaders(headersJson),
+  });
+}
+
+/**
+ * Publish, and wait for a stream to confirm it kept the message. Resolves
+ * { stream, seq, duplicate }, and throws when nothing confirmed it.
+ */
+export async function publishStored(subject, payload, headersJson) {
+  return await post("/api/publish", {
+    subject,
+    data: bytesToB64(encoder.encode(payload)),
+    headers: parseHeaders(headersJson),
+    stored: true,
   });
 }
 
@@ -683,8 +693,12 @@ export async function updateStream(config) {
   return await call("PUT", "/api/streams", config);
 }
 
-export async function purgeStream(name) {
-  return await post(`${streamPath(name)}/purge`, {});
+/**
+ * Remove messages and return how many went. `select` is the server's own purge
+ * request - `filter`, and `seq` or `keep` - and when empty takes them all.
+ */
+export async function purgeStream(name, select = {}) {
+  return (await post(`${streamPath(name)}/purge`, select)).purged;
 }
 
 export async function deleteStream(name) {
@@ -715,26 +729,49 @@ export async function deleteConsumer(stream, consumer) {
   return await del(`${streamPath(stream)}/consumers/${encodeURIComponent(consumer)}`);
 }
 
+const consumerAction = (stream, consumer, action, body = {}) =>
+  post(`${streamPath(stream)}/consumers/${encodeURIComponent(consumer)}/${action}`, body);
+
+/** Pause delivery for a number of nanoseconds. */
+export async function pauseConsumer(stream, consumer, nanos) {
+  return await consumerAction(stream, consumer, "pause", { for: nanos });
+}
+
+export async function resumeConsumer(stream, consumer) {
+  return await consumerAction(stream, consumer, "resume");
+}
+
+/** Deliver from seq, or with 0 from just after the last acknowledged. Returns where that was. */
+export async function resetConsumer(stream, consumer, seq = 0) {
+  return (await consumerAction(stream, consumer, "reset", { seq })).seq;
+}
+
 // ============================================================================
 // JETSTREAM - MESSAGES
 // ============================================================================
 
-export async function getStreamMessageRange(name, startSeq, endSeq, subjectFilter, max) {
+/** `since`, an RFC 3339 time, replaces `startSeq` when it is given. */
+export async function getStreamMessageRange(name, startSeq, endSeq, since, subjectFilter, max) {
   const q = new URLSearchParams({
     start: String(startSeq),
     end: String(endSeq),
     max: String(max),
   });
+  if (since) q.set("since", since);
   if (subjectFilter) q.set("filter", subjectFilter);
 
   const msgs = await get(`${streamPath(name)}/messages?${q}`);
-  return (msgs || []).map((m) => ({
-    seq: m.seq,
-    subject: m.subject,
-    data: decodePayload(m.data),
-    time: m.time,
-    headers: m.headers || null,
-  }));
+  return (msgs || []).map(toStreamMsg);
+}
+
+/** One stored message. With `binary` set, `data` is only a hex preview. */
+function toStreamMsg(m) {
+  const { value, binary } = decodeValue(m.data);
+  return { seq: m.seq, subject: m.subject, data: value, binary, time: m.time, headers: m.headers || null };
+}
+
+export async function deleteStreamMessage(name, seq) {
+  return await del(`${streamPath(name)}/messages/${seq}`);
 }
 
 /**

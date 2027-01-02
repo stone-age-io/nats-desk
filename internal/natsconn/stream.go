@@ -2,10 +2,12 @@ package natsconn
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -75,7 +77,54 @@ func (m *Manager) UpdateStream(ctx context.Context, cfg jetstream.StreamConfig) 
 	return nil
 }
 
-func (m *Manager) PurgeStream(ctx context.Context, name string) error {
+// PurgeStream removes the messages req selects, or all of them when it is
+// empty, and returns how many that was. The count is why this is not
+// Stream.Purge, which drops it: a mistyped subject purges nothing, and that
+// has to look different from a purge that worked.
+func (m *Manager) PurgeStream(ctx context.Context, name string, req jetstream.StreamPurgeRequest) (uint64, error) {
+	j, err := m.js()
+	if err != nil {
+		return 0, err
+	}
+	nc, err := m.conn()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := j.Stream(ctx, name); err != nil { // also checks the name
+		return 0, streamErr(name, err)
+	}
+
+	body, err := json.Marshal(req)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, purgeTimeout)
+	defer cancel()
+	msg, err := nc.RequestWithContext(ctx, jetstream.DefaultAPIPrefix+"STREAM.PURGE."+name, body)
+	if err != nil {
+		return 0, fmt.Errorf("failed to purge stream: %w", err)
+	}
+	var res struct {
+		Error  *jetstream.APIError `json:"error"`
+		Purged uint64              `json:"purged"`
+	}
+	if err := json.Unmarshal(msg.Data, &res); err != nil {
+		return 0, fmt.Errorf("failed to purge stream: %w", err)
+	}
+	if res.Error != nil {
+		return 0, fmt.Errorf("failed to purge stream: %w", res.Error)
+	}
+	return res.Purged, nil
+}
+
+// purgeTimeout is longer than the library's 5 seconds because a purge by
+// subject has to look through the messages.
+const purgeTimeout = 30 * time.Second
+
+// DeleteStreamMsg removes one message and overwrites its data on disk. That
+// is slower than only marking it deleted, but the usual reason to delete a
+// single message is that it should never have been stored.
+func (m *Manager) DeleteStreamMsg(ctx context.Context, name string, seq uint64) error {
 	j, err := m.js()
 	if err != nil {
 		return err
@@ -84,10 +133,37 @@ func (m *Manager) PurgeStream(ctx context.Context, name string) error {
 	if err != nil {
 		return streamErr(name, err)
 	}
-	if err := s.Purge(ctx); err != nil {
-		return fmt.Errorf("failed to purge stream: %w", err)
+	if err := s.SecureDeleteMsg(ctx, seq); err != nil {
+		return fmt.Errorf("failed to delete message %d: %w", seq, err)
 	}
 	return nil
+}
+
+// storeTimeout bounds the wait for a stream to confirm a publish.
+var storeTimeout = 5 * time.Second
+
+// PublishStored publishes and waits for a stream to confirm it kept the
+// message. The errors say what is known about a message that was not
+// confirmed, because it may still have reached ordinary subscribers.
+func (m *Manager) PublishStored(ctx context.Context, subject string, data []byte, headers nats.Header) (*jetstream.PubAck, error) {
+	j, err := m.js()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	ack, err := j.PublishMsg(ctx, &nats.Msg{Subject: subject, Data: data, Header: headers})
+	switch {
+	case err == nil:
+		return ack, nil
+	case errors.Is(err, jetstream.ErrNoStreamResponse):
+		return nil, fmt.Errorf("not stored: no stream takes %q, and nothing else is subscribed to it", subject)
+	case errors.Is(err, context.DeadlineExceeded):
+		return nil, fmt.Errorf("no stream confirmed storing it within %s. Ordinary subscribers to %q may still have received it", storeTimeout, subject)
+	case errors.Is(err, jetstream.ErrInvalidJSAck):
+		return nil, fmt.Errorf("something other than a stream answered on %q, so it is not known whether the message was stored", subject)
+	}
+	return nil, fmt.Errorf("not stored: %w", err)
 }
 
 func (m *Manager) DeleteStream(ctx context.Context, name string) error {
@@ -188,6 +264,80 @@ func (m *Manager) DeleteConsumer(ctx context.Context, stream, consumer string) e
 	return nil
 }
 
+// PauseConsumer stops delivery for d. The API takes an end time, which is
+// worked out on the server's clock: on ours, a fast server would end a short
+// pause early, or refuse it as already over.
+func (m *Manager) PauseConsumer(ctx context.Context, stream, consumer string, d time.Duration) error {
+	if d <= 0 {
+		return errors.New("a pause needs a length")
+	}
+	j, err := m.js()
+	if err != nil {
+		return err
+	}
+	info, err := m.ConsumerInfo(ctx, stream, consumer)
+	if err != nil {
+		return err
+	}
+	now := info.TimeStamp
+	if now.IsZero() {
+		now = time.Now()
+	}
+	res, err := j.PauseConsumer(ctx, stream, consumer, now.Add(d))
+	if err != nil {
+		return newerServerErr("pause", consumer, "2.11", err)
+	}
+	if !res.Paused {
+		return fmt.Errorf("the server did not pause consumer %q", consumer)
+	}
+	return nil
+}
+
+func (m *Manager) ResumeConsumer(ctx context.Context, stream, consumer string) error {
+	j, err := m.js()
+	if err != nil {
+		return err
+	}
+	if _, err := j.ResumeConsumer(ctx, stream, consumer); err != nil {
+		return newerServerErr("resume", consumer, "2.11", err)
+	}
+	return nil
+}
+
+// ResetConsumer moves a consumer to deliver from seq, or with 0 from just
+// after its last acknowledged message. It returns where it went.
+func (m *Manager) ResetConsumer(ctx context.Context, stream, consumer string, seq uint64) (uint64, error) {
+	j, err := m.js()
+	if err != nil {
+		return 0, err
+	}
+	var res *jetstream.ConsumerResetResponse
+	if seq == 0 {
+		res, err = j.ResetConsumer(ctx, stream, consumer)
+	} else {
+		res, err = j.ResetConsumerToSequence(ctx, stream, consumer, seq)
+	}
+	if errors.Is(err, jetstream.ErrConsumerInvalidReset) {
+		return 0, fmt.Errorf("consumer %q cannot be reset to %d: its deliver policy does not allow it", consumer, seq)
+	}
+	if err != nil {
+		return 0, newerServerErr("reset", consumer, "2.14", err)
+	}
+	return res.ResetSeq, nil
+}
+
+// newerServerErr explains silence. A server that does not know a request
+// does not answer it, so an old one looks exactly like a timeout.
+func newerServerErr(what, consumer, version string, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, jetstream.ErrJetStreamNotEnabled) {
+		return fmt.Errorf("could not %s consumer %q: no answer. This needs nats-server %s or later", what, consumer, version)
+	}
+	if errors.Is(err, jetstream.ErrConsumerNotFound) {
+		return consumerErr(consumer, err)
+	}
+	return fmt.Errorf("could not %s consumer %q: %w", what, consumer, err)
+}
+
 func consumerErr(name string, err error) error {
 	if errors.Is(err, jetstream.ErrConsumerNotFound) {
 		return fmt.Errorf("consumer %q not found", name)
@@ -219,12 +369,16 @@ var consumerIdle = 10 * time.Second
 //
 // One ephemeral ordered consumer with a batch fetch, rather than a GetMsg per
 // sequence: a 50-message window is one round trip instead of fifty.
-func (m *Manager) StreamMessageRange(ctx context.Context, name string, start, end uint64, subjectFilter string, max int) ([]*StreamMsg, error) {
+//
+// A non-zero since replaces start: the range then begins at the first message
+// stored at or after that time.
+func (m *Manager) StreamMessageRange(ctx context.Context, name string, start, end uint64, since time.Time, subjectFilter string, max int) ([]*StreamMsg, error) {
 	j, err := m.js()
 	if err != nil {
 		return nil, err
 	}
-	if start < 1 {
+	byTime := !since.IsZero()
+	if start < 1 || byTime {
 		start = 1
 	}
 	if end < start || max <= 0 {
@@ -235,6 +389,9 @@ func (m *Manager) StreamMessageRange(ctx context.Context, name string, start, en
 		DeliverPolicy:     jetstream.DeliverByStartSequencePolicy,
 		OptStartSeq:       start,
 		InactiveThreshold: consumerIdle,
+	}
+	if byTime {
+		cfg.DeliverPolicy, cfg.OptStartSeq, cfg.OptStartTime = jetstream.DeliverByStartTimePolicy, 0, &since
 	}
 	if subjectFilter != "" {
 		cfg.FilterSubjects = []string{subjectFilter}

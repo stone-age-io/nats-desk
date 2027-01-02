@@ -22,6 +22,7 @@ const KEYS = {
   MONITOR_HTTP: "nats_monitor_http",
   MONITOR_VIEW: "nats_monitor_view",
   LAST_TAB: "nats_last_tab",
+  SHOW_BACKING_STREAMS: "nats_show_backing_streams",
 };
 
 // ============================================================================
@@ -265,6 +266,15 @@ export function setMonitorView(view) {
   } catch {
     // Remembering the view is a nicety; the page works without it.
   }
+}
+
+/** Whether the stream list includes the streams behind KV buckets and object stores. */
+export function getShowBackingStreams() {
+  return localStorage.getItem(KEYS.SHOW_BACKING_STREAMS) === "true";
+}
+
+export function setShowBackingStreams(show) {
+  localStorage.setItem(KEYS.SHOW_BACKING_STREAMS, String(!!show));
 }
 
 /** The top-level tab that was open last. */

@@ -267,6 +267,7 @@ func (a *API) publish(w http.ResponseWriter, r *http.Request) {
 		Reply   string              `json:"reply"`
 		Data    string              `json:"data"`
 		Headers map[string][]string `json:"headers"`
+		Stored  bool                `json:"stored"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -278,6 +279,20 @@ func (a *API) publish(w http.ResponseWriter, r *http.Request) {
 	data, err := base64.StdEncoding.DecodeString(req.Data)
 	if err != nil {
 		fail(w, errors.New("payload was not valid base64"))
+		return
+	}
+	if req.Stored {
+		// The stream answers on the reply subject, so there is room for one
+		if req.Reply != "" {
+			fail(w, errors.New("a publish that waits for a stream cannot have a reply subject"))
+			return
+		}
+		ack, err := a.mgr.PublishStored(r.Context(), req.Subject, data, toNatsHeader(req.Headers))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"stream": ack.Stream, "seq": ack.Sequence, "duplicate": ack.Duplicate})
 		return
 	}
 	if err := a.mgr.Publish(req.Subject, req.Reply, data, toNatsHeader(req.Headers)); err != nil {

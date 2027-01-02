@@ -860,6 +860,34 @@ message range waits its whole 3 second timeout for the other 150, which was
 every load. `StreamMessageRange` caps it by the range and by the consumer's
 `NumPending`, which also covers a subject filter and an empty range.
 
+**A purge reports how many messages went, and its selector is decoded
+strictly.** A mistyped subject purges nothing and must not look like success,
+and `Stream.Purge` throws the count away, so `PurgeStream` makes the API
+request itself. `decodeConfig` refuses an unknown field there because a
+dropped selector would purge everything.
+
+**A pause ends on the server's clock.** The API takes an end time, not a
+length. `PauseConsumer` adds the length to the consumer info's own timestamp.
+Pause needs nats-server 2.11 and reset needs 2.14; an older server does not
+answer at all, so `newerServerErr` turns that silence into a version.
+
+**"Confirm stored" is a choice, not how Pub works.** A plain publish cannot
+know whether a stream kept the message, and waiting for an answer would fail
+on every subject no stream takes. `PublishStored` words each failure by what is
+known: with a timeout, ordinary subscribers may well have had the message. It
+uses the reply subject, so Reply-to is disabled with it, and answering a
+logged request turns it off.
+
+**"To composer" is not offered for a binary message.** What the page holds is a
+hex preview, and sending that in place of the bytes is the bug the KV editor
+had. `entryMessages` in `ui.js` keeps each entry's message, because the entry on
+screen may be truncated or laid out differently. Headers always open with it:
+a `Nats-Msg-Id` sent again makes the stream drop the message as a duplicate.
+
+**The stream list hides `KV_` and `OBJ_` streams behind a checkbox with their
+count.** Hidden without the count would read as missing. A row shows its size as
+well as its name, so `filterList` matches `data-filter` when a row has one.
+
 **Our stream consumers expire after 10 seconds unused, not the library's 5
 minutes.** Every load and tail makes one, and they filled the Consumers tab.
 A tail always has a pull waiting on the server, which counts as use, so a
@@ -1133,7 +1161,8 @@ not provide. Use `make test-race` where a toolchain exists.
 
 Coverage is currently thin and concentrated on the logic that is easy to get
 silently wrong: the subject filter rules, the KV operation mapping, KV write conflicts,
-key changes never being dropped on the way to the browser, one window's
+purging only what was selected, what a publish that was not confirmed says,
+where a consumer reset lands, key changes never being dropped on the way to the browser, one window's
 bucket never redirecting another's writes or ending its watch, the same for
 stream tails, a message fetch not waiting for messages that do not exist, our
 stream consumers not outliving their use,
@@ -1153,7 +1182,7 @@ layers are covered by driving the real UI against a real server, not by unit
 tests.
 
 `internal/services` is the exception, and so are `internal/natsconn`'s
-`kv_*_test.go` (all but `kv_test.go`), `stream_test.go` and `request_test.go`: they start a real
+`kv_*_test.go` (all but `kv_test.go`), `stream_test.go`, `stream_ops_test.go` and `request_test.go`: they start a real
 `nats-server` in the test process (loopback, random port; JetStream in a temp dir for the KV
 tests). The KV tests pin down which error a stale revision produces and what
 a tombstone does to a create-only write. The request tests pin down that a
