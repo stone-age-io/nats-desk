@@ -906,6 +906,10 @@ model, which touches no DOM, and the drawing. Details:
 - It covers streams only. Live traffic would have to be counted in the backend,
   because the page does not get every message.
 
+**The tabs are in three groups:** live traffic (Messaging, Services), stored data
+(Streams, then KV Store and Objects, which are built on them), and what needs
+attention (Failed messages, Monitor). A new tab goes in its group, not at the end.
+
 **The Failed messages tab lists what consumers gave up on, from two places.**
 (The code calls them problems.) The
 server publishes an advisory when a message runs out of deliveries or is
