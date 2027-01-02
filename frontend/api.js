@@ -579,6 +579,60 @@ function bucketPath(bucket) {
   return `/api/kv/buckets/${encodeURIComponent(bucket)}`;
 }
 
+const objPath = (bucket) => `/api/obj/buckets/${encodeURIComponent(bucket)}`;
+// In the query, because a path loses a name's "//" and ".."
+const objUrl = (bucket, what, name) => `${objPath(bucket)}/${what}?name=${encodeURIComponent(name)}`;
+
+export const getObjBuckets = () => get("/api/obj/buckets");
+export const createObjBucket = (config) => post("/api/obj/buckets", config);
+export const updateObjBucket = (config) => put("/api/obj/buckets", config);
+export const destroyObjBucket = (bucket) => del(objPath(bucket));
+export const getObjBucketConfig = (bucket) => get(`${objPath(bucket)}/config`);
+export const getObjects = (bucket) => get(`${objPath(bucket)}/objects`);
+export const getObjectInfo = (bucket, name) => get(objUrl(bucket, "object", name));
+export const deleteObject = (bucket, name) => del(objUrl(bucket, "object", name));
+export const objectDownloadUrl = (bucket, name) => objUrl(bucket, "content", name);
+
+/**
+ * The start of an object: { text } or { hex } or { image, bytes }, and whether
+ * there is more of it than this.
+ */
+export async function previewObject(bucket, name) {
+  const { data, image, truncated } = await get(objUrl(bucket, "preview", name));
+  const bytes = b64ToBytes(data);
+  if (image) return { image, bytes, truncated };
+  try {
+    // "stream" allows for a character that the cut went through
+    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated }), truncated };
+  } catch {
+    return { hex: bytes.slice(0, 1024), truncated: truncated || bytes.length > 1024 };
+  }
+}
+
+/**
+ * Upload a file. XMLHttpRequest because fetch does not report how much of a
+ * body has gone. Aborting `signal` cancels it, and the backend then removes
+ * what it had stored.
+ */
+export function uploadObject(bucket, name, file, { replace = false, onProgress, signal }) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", objUrl(bucket, "object", name) + (replace ? "&replace=1" : ""));
+    xhr.upload.onprogress = (e) => onProgress(e.loaded, e.total);
+    xhr.onload = () => {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch { /* reported by status */ }
+      if (xhr.status === 200) resolve(body);
+      else reject(new Error(body?.error || `Upload failed (${xhr.status})`));
+    };
+    // Also what a refusal looks like when it comes before the whole file went
+    xhr.onerror = () => reject(new Error("The upload was cut off. The file may be unreadable, or the server refused it."));
+    xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
+    signal.addEventListener("abort", () => xhr.abort());
+    xhr.send(file);
+  });
+}
+
 export async function getKvBuckets() {
   return await get("/api/kv/buckets");
 }

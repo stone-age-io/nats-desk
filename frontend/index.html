@@ -215,6 +215,7 @@
   <nav class="tabs" id="tabBar" role="tablist" aria-label="Sections">
     <button class="tab active" data-tab="msg" role="tab" aria-selected="true" aria-controls="panel-msg">Messaging</button>
     <button class="tab" data-tab="kv" role="tab" aria-selected="false" aria-controls="panel-kv">KV Store</button>
+    <button class="tab" data-tab="obj" role="tab" aria-selected="false" aria-controls="panel-obj">Objects</button>
     <button class="tab" data-tab="stream" role="tab" aria-selected="false" aria-controls="panel-stream">Streams</button>
     <button class="tab" data-tab="services" role="tab" aria-selected="false" aria-controls="panel-services">Services</button>
     <button class="tab" data-tab="monitor" role="tab" aria-selected="false" aria-controls="panel-monitor">Monitor</button>
@@ -429,6 +430,78 @@
               <button id="btnKvPurge" class="sm-btn danger" title="Remove key AND its revision history">Purge</button>
               <button id="btnKvDelete" class="sm-btn danger" title="Delete key (history is kept)">Delete</button>
               <button id="btnKvPut" class="primary">Put / Update</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- OBJECT STORE                                                       -->
+    <!-- ================================================================== -->
+    <section class="tab-panel" data-tab-panel="obj" id="panel-obj" role="tabpanel" hidden>
+      <div class="panes panes-kv" data-panes="obj">
+
+        <div class="pane pane-list">
+          <div class="pane-head">
+            <h3>Buckets</h3>
+            <div class="pane-actions">
+              <button id="btnObjCreate" class="sm-btn" title="Create object store bucket" data-requires-conn>+</button>
+              <button id="btnObjRefresh" class="sm-btn" title="Refresh buckets and objects" data-requires-conn>&#10227;</button>
+            </div>
+          </div>
+          <input type="text" id="objBucketFilter" class="pane-filter" placeholder="Filter buckets&#8230;"
+                 autocorrect="off" autocapitalize="off" spellcheck="false" />
+          <div id="objBucketList" class="list-scroll"><div class="empty">Not connected</div></div>
+        </div>
+
+        <div class="splitter" data-col="0" role="separator" tabindex="0"
+             aria-orientation="vertical" aria-label="Resize Buckets pane"></div>
+
+        <div class="pane pane-list" id="objPane">
+          <div class="pane-head">
+            <h3 id="objBucketLabel">Objects</h3>
+            <div class="pane-actions">
+              <button id="btnObjEdit" class="sm-btn" title="Edit bucket configuration" disabled>Config</button>
+              <button id="btnObjDeleteBucket" class="sm-btn danger" title="Delete bucket and everything in it" disabled>Delete</button>
+            </div>
+          </div>
+          <input type="text" id="objFilter" class="pane-filter" placeholder="Filter objects&#8230;"
+                 autocorrect="off" autocapitalize="off" spellcheck="false" />
+          <div id="objCount" class="list-count" hidden></div>
+          <div id="objList" class="list-scroll"><div class="empty">Select a bucket</div></div>
+          <div id="objUpload" class="upload-row" hidden>
+            <span id="objUploadText"></span>
+            <progress id="objUploadBar" max="1" value="0" aria-labelledby="objUploadText"></progress>
+            <button id="btnObjCancel" class="sm-btn">Cancel</button>
+          </div>
+          <div class="pane-foot">
+            <span class="muted-xs push-right">or drop files</span>
+            <button id="btnObjUpload" class="primary" disabled>Upload&#8230;</button>
+            <input type="file" id="objFiles" multiple hidden />
+          </div>
+        </div>
+
+        <div class="splitter" data-col="1" role="separator" tabindex="0"
+             aria-orientation="vertical" aria-label="Resize Objects pane"></div>
+
+        <div class="pane pane-detail">
+          <div id="objEmptyState" class="empty empty-fill">Select an object to view it</div>
+
+          <div id="objDetailView" class="detail-body" hidden>
+            <div class="pane-head">
+              <h3 id="objName" class="as-typed"></h3>
+              <div class="pane-actions">
+                <button id="btnObjDownload" class="sm-btn">Download</button>
+                <button id="btnObjDelete" class="sm-btn danger" title="Delete this object">Delete</button>
+              </div>
+            </div>
+            <div class="subtab-panel">
+              <div id="objInfo" class="info-grid"></div>
+              <div id="objPreviewNote" class="muted-xs"></div>
+              <pre id="objPreviewText" class="value-view" hidden></pre>
+              <div id="objPreviewImage" class="image-view" hidden></div>
             </div>
           </div>
         </div>

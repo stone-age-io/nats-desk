@@ -115,6 +115,17 @@ saved settings stay on the old one. Pick a port once.
   pause/resume, and a log direction toggle that only auto-follows when you are
   already at the live edge
 
+### Object store
+
+- **Buckets:** create, edit and delete, with the same form and JSON views as
+  streams
+- **Upload** with the button or by dropping files, with progress and Cancel. Files
+  go straight through to NATS, so size is not limited by memory. Nothing is
+  replaced without asking, and a cancelled upload leaves nothing behind
+- **Download** of any size. The content is checked against its digest, and a
+  corrupt object shows as a failed download rather than a finished file
+- **Preview:** images, text, formatted JSON, and a hex dump for anything else
+
 ### JetStream KV
 - **Buckets:** create, edit and delete, through a form or the full JSON config
 - **Keys:** get, put, delete, and **purge** (purge also drops revision history)

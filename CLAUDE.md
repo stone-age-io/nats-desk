@@ -105,7 +105,7 @@ nats-desk/
 │   │   └── addrinuse_*.go      # EADDRINUSE detection, per platform
 │   ├── api/                    # REST handlers
 │   ├── ws/                     # push channel: batching, drop accounting
-│   ├── natsconn/               # the NATS connection, pub/sub, subject rules
+│   ├── natsconn/               # the NATS connection, pub/sub, KV, streams, objects
 │   ├── browse/                 # open a URL: a tab, or a chromeless app window
 │   ├── contexts/               # the nats CLI's own context store
 │   ├── monitor/                # three monitoring sources, a grid and a feed
@@ -983,6 +983,41 @@ misspelt `max_msgs` used to be dropped, and the stream was made unlimited with
 a success message. It also names the field when an enum value is wrong, which
 nats.go's own error does not.
 
+**An object store transfer is streamed, and the library's defaults would break
+it.** `internal/natsconn/object.go` works round three things in nats.go:
+
+- With no deadline on its context, `Get` allows 5 seconds for a whole
+  download. `idleContext` has a deadline that moves, so the limit is on one
+  wait for NATS. The timer runs only during a read, because a paused download
+  is not reading.
+- `Put` makes a chunk of whatever one `Read` returns, which from a socket is a
+  few KB. `fullReader` fills each chunk.
+- `Put` removes the chunks of a failed upload on the context it was given. With
+  the request's own, a cancelled upload would leave them in the bucket with
+  nothing to show what they are. So giving up comes from the body's read error,
+  and the context is never cancelled. `Disconnect` stops uploads first and waits
+  up to 3 seconds for the same reason. A connection that is lost, or a process
+  that is killed, does still leave the chunks.
+
+A paused download logs "slow consumer". The library asks again from where it
+was, which costs about 1 MB/s while paused and loses nothing (measured).
+
+Other choices to keep:
+
+- The digest is checked after the last byte is read. `copyVerified` holds the
+  last read back until then and cuts the connection on a mismatch, because a
+  short body is the only way to fail a download that has started.
+- Content is only ever served as an attachment. An HTML object opened as a page
+  would have this app's origin and so its session. The preview shows raster
+  images, by their bytes and not their name; SVG is shown as text.
+- An object's name goes in the query. `//` and `..` do not survive in a path.
+- "Replace?" is a check before the upload and not a guarantee. The server has no
+  conditional write for objects.
+- A disconnect aborts the queue of uploads, or the rest would go to the bucket of
+  the same name on the next connection.
+- The list is refreshed by hand, by opening the tab and after a change made
+  here. It is not watched, unlike KV keys.
+
 **KV keys can contain "/".** The routes use `{key...}` trailing wildcards, and
 the client encodes each slash-separated segment individually, so
 `config/db/host` keeps its structure while everything else is escaped.
@@ -1187,7 +1222,8 @@ bucket never redirecting another's writes or ending its watch, the same for
 stream tails, a message fetch not waiting for messages that do not exist, our
 stream consumers not outliving their use,
 a bucket edit keeping the settings it did not touch, config errors naming the
-field, request scatter-gather, dropping a replaced connection's status reports, the
+field, object uploads and downloads (abandoned, slow, corrupt, never served as a page),
+request scatter-gather, dropping a replaced connection's status reports, the
 batching/drop accounting, the context editor's round-trip fidelity, creating
 a context (where its creds land, never overwriting, cleaning up), the
 monitoring rate arithmetic, folding STATSZ route pools into one link per peer
@@ -1202,7 +1238,8 @@ layers are covered by driving the real UI against a real server, not by unit
 tests.
 
 `internal/services` is the exception, and so are `internal/natsconn`'s
-`kv_*_test.go` (all but `kv_test.go`), `stream_test.go`, `stream_ops_test.go` and `request_test.go`: they start a real
+`kv_*_test.go` (all but `kv_test.go`), `object_test.go` (here and in
+`internal/api`), `stream_test.go`, `stream_ops_test.go` and `request_test.go`: they start a real
 `nats-server` in the test process (loopback, random port; JetStream in a temp dir for the KV
 tests). The KV tests pin down which error a stale revision produces and what
 a tombstone does to a create-only write. The request tests pin down that a

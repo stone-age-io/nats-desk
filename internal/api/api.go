@@ -73,6 +73,7 @@ func (a *API) Register(m Mounter) {
 	route("DELETE /api/sub/{id}", a.unsubscribe)
 
 	a.registerKV(route)
+	a.registerObjects(route)
 	a.registerStreams(route)
 	a.registerContexts(route)
 	a.registerMonitor(route)

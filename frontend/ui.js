@@ -405,6 +405,131 @@ export function setKvStatus(msg, isErr = false) {
 }
 
 // ============================================================================
+// OBJECT STORE
+// ============================================================================
+
+/** A list row with a second, smaller line. The filter sees only the name. */
+function metaRow(name, meta, onSelect) {
+  const row = listRow(name, onSelect);
+  row.dataset.filter = name;
+  const el = document.createElement("span");
+  el.className = "row-meta";
+  el.textContent = meta;
+  row.append(el);
+  return row;
+}
+
+const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const activateNamed = (list, name) =>
+  activateRow(list, [...list.querySelectorAll(".list-row")].find((r) => r.dataset.filter === name));
+
+export function renderObjBuckets(buckets, current, onSelect) {
+  els.objBucketList.replaceChildren();
+  if (buckets.length === 0) setEmpty(els.objBucketList, "No object stores");
+  [...buckets].sort(byName).forEach((b) => els.objBucketList.append(
+    metaRow(b.name, utils.formatBytes(b.bytes) + (b.sealed ? " · sealed" : ""), onSelect),
+  ));
+  highlightObjBucket(current);
+  filterList(els.objBucketFilter, els.objBucketList);
+}
+
+export const highlightObjBucket = (name) => activateNamed(els.objBucketList, name);
+export const highlightObject = (name) => activateNamed(els.objList, name);
+
+export function renderObjects(objects, current, onSelect) {
+  els.objList.replaceChildren();
+  if (objects.length === 0) setEmpty(els.objList, "This bucket is empty");
+  els.objList.append(...[...objects].sort(byName).map((o) => metaRow(
+    o.name,
+    o.options?.link ? "link" : `${utils.formatBytes(o.size)} · ${new Date(o.mtime).toLocaleDateString()}`,
+    onSelect,
+  )));
+  highlightObject(current);
+  filterList(els.objFilter, els.objList);
+
+  const total = objects.reduce((sum, o) => sum + o.size, 0);
+  els.objCount.hidden = objects.length === 0;
+  els.objCount.textContent =
+    `${objects.length.toLocaleString()} object${objects.length === 1 ? "" : "s"} · ${utils.formatBytes(total)}`;
+}
+
+export function renderObjectInfo(o) {
+  els.objName.textContent = o.name;
+  els.objName.title = o.name;
+  const link = o.options?.link;
+  const items = [
+    ...(link ? [["Links to", link.name ? `${link.name} in ${link.bucket}` : `the bucket ${link.bucket}`, true]] : [
+      ["Size", utils.formatBytes(o.size)],
+      ["Chunks", o.chunks.toLocaleString()],
+    ]),
+    ["Modified", new Date(o.mtime).toLocaleString()],
+    ...(o.description ? [["Description", o.description, true]] : []),
+    ...Object.entries(o.headers || {}).map(([k, v]) => [`Header ${k}`, v.join(", "), true]),
+    ...Object.entries(o.metadata || {}).map(([k, v]) => [`Metadata ${k}`, v, true]),
+    ...(o.digest ? [["Digest", o.digest, true]] : []),
+  ];
+  els.objInfo.replaceChildren(...items.map(([label, value, wide]) => {
+    const item = document.createElement("div");
+    item.className = "info-item" + (wide ? " wide" : "");
+    const l = document.createElement("label");
+    l.textContent = label;
+    const v = document.createElement("span");
+    v.textContent = value;
+    item.append(l, v);
+    return item;
+  }));
+}
+
+let previewUrl = null;
+
+/** Show a preview as previewObject() returns it, or only a note. */
+export function renderObjectPreview(p, note = "") {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  els.objPreviewImage.replaceChildren();
+  els.objPreviewImage.hidden = !p?.image;
+  els.objPreviewText.hidden = p?.text === undefined && !p?.hex;
+  els.objPreviewText.textContent = "";
+  els.objPreviewNote.textContent = note;
+  if (!p) return;
+
+  if (p.image) {
+    previewUrl = URL.createObjectURL(new Blob([p.bytes], { type: p.image }));
+    const img = document.createElement("img");
+    img.alt = "Preview";
+    img.src = previewUrl;
+    els.objPreviewImage.append(img);
+  } else if (p.hex) {
+    els.objPreviewText.textContent = hexDump(p.hex);
+    els.objPreviewNote.textContent = p.truncated ? "Binary. The first 1 KB:" : "Binary:";
+  } else {
+    let text = p.text;
+    try { text = utils.prettyJson(text); } catch { /* not JSON, or cut short */ }
+    els.objPreviewText.textContent = text;
+    els.objPreviewNote.textContent = p.truncated ? "The first 256 KB:" : p.text ? "" : "This object is empty";
+  }
+}
+
+function hexDump(bytes) {
+  const lines = [];
+  for (let i = 0; i < bytes.length; i += 16) {
+    const row = [...bytes.subarray(i, i + 16)];
+    const hex = row.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const text = row.map((b) => (b > 31 && b < 127 ? String.fromCharCode(b) : ".")).join("");
+    lines.push(`${i.toString(16).padStart(4, "0")}  ${hex.padEnd(47)}  ${text}`);
+  }
+  return lines.join("\n");
+}
+
+/** The upload line under the objects, or nothing for null. */
+export function renderUpload(text, fraction = 0) {
+  els.objUpload.hidden = text === null;
+  els.objUploadText.textContent = text ?? "";
+  els.objUploadText.title = text ?? "";
+  els.objUploadBar.value = fraction;
+}
+
+// ============================================================================
 // STREAMS
 // ============================================================================
 
@@ -432,15 +557,7 @@ export function renderStreamList(list, onSelect) {
     setEmpty(els.streamList, backing ? "Only KV and object stores here" : "No streams found");
     return;
   }
-  shown.forEach((s) => {
-    const row = listRow(s.config.name, () => onSelect(s.config.name));
-    row.dataset.filter = s.config.name;
-    const size = document.createElement("span");
-    size.className = "row-meta";
-    size.textContent = streamSize(s);
-    row.append(size);
-    els.streamList.append(row);
-  });
+  shown.forEach((s) => els.streamList.append(metaRow(s.config.name, streamSize(s), onSelect)));
 }
 
 export function highlightStream(name) {

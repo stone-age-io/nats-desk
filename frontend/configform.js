@@ -133,6 +133,16 @@ export const KV_FIELDS = [
   { ...DESCRIPTION, more: true },
 ];
 
+export const OBJECT_FIELDS = [
+  { key: "bucket", label: "Name", kind: "text", fixed: true, required: true, wide: true, placeholder: "files" },
+  STORAGE,
+  REPLICAS,
+  { key: "max_age", label: "Objects expire after", kind: "duration", empty: 0, placeholder: "never, or 30d" },
+  { key: "max_bytes", label: "Max bucket size", kind: "size", empty: -1, placeholder: "unlimited, or 10GB" },
+  { key: "compression", label: "Compression", more: true, options: [[false, "None"], [true, "S2"]] },
+  { ...DESCRIPTION, more: true },
+];
+
 export const CONSUMER_FIELDS = [
   { key: "durable_name", label: "Durable name", kind: "text", fixed: true, wide: true, placeholder: "blank for an ephemeral consumer" },
   // One filter goes in the older singular key, which every server understands.

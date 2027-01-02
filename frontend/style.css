@@ -1163,6 +1163,22 @@ button.disclosure.sm {
   display: block; margin-top: 1px;
   font-size: 0.68rem; font-weight: 400; color: var(--muted-dim);
 }
+#objList .row-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2);
+  padding: var(--s2) var(--s3); flex-shrink: 0;
+  border-top: 1px solid var(--border-soft); font-size: 0.75rem;
+}
+.upload-row span { flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-row progress { flex: 1; min-width: 0; height: 8px; accent-color: var(--accent); }
+#objPane.is-drop { outline: 2px dashed var(--accent); outline-offset: -3px; }
+#objInfo { flex-shrink: 0; max-height: 50%; overflow-y: auto; }
+#objPreviewText { white-space: pre-wrap; }
+.image-view {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--radius-sm);
+}
+.image-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .check-row.list-opt { margin: 0; padding: 5px 10px; border-bottom: 1px solid var(--border-soft); }
 .list-count {
   padding: 3px 10px; flex-shrink: 0;
@@ -1177,7 +1193,7 @@ button.disclosure.sm {
 /* A bucket can hold thousands of keys. Skipping the rows that are off screen
    took filling the list with 2500 of them from a 1s freeze to 70ms. The height
    is a guess for rows not drawn yet; `auto` uses the real one once known. */
-#kvKeyList .list-row { content-visibility: auto; contain-intrinsic-size: auto 32px; }
+#kvKeyList .list-row, #objList .list-row { content-visibility: auto; contain-intrinsic-size: auto 32px; }
 .list-row:hover { background: var(--border-soft); color: #fff; }
 .list-row.active {
   background: rgba(88,166,255,0.12);

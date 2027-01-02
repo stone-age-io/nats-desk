@@ -79,6 +79,8 @@ type Manager struct {
 	// Live stream tails, one per window that wants one, under the ID that
 	// window made up.
 	tails map[string]jetstream.ConsumeContext
+	// Object uploads in progress, so that Disconnect can end them tidily
+	uploads map[*upload]struct{}
 }
 
 func New(sink Sink) *Manager {
@@ -88,6 +90,7 @@ func New(sink Sink) *Manager {
 		kvBuckets: map[string]jetstream.KeyValue{},
 		kvWatches: map[uint64]kvWatch{},
 		tails:     map[string]jetstream.ConsumeContext{},
+		uploads:   map[*upload]struct{}{},
 	}
 }
 
@@ -223,6 +226,7 @@ func friendlyConnectError(err error) error {
 func (m *Manager) Disconnect() {
 	m.stopKvWatches("")
 	m.stopAllTails()
+	m.stopUploads()
 
 	m.mu.Lock()
 	nc := m.nc

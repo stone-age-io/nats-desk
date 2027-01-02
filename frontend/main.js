@@ -15,7 +15,7 @@ import * as nats from "./api.js";
 import * as storage from "./storage.js";
 import * as dlg from "./dialogs.js";
 import {
-  STREAM_FIELDS, CONSUMER_FIELDS, KV_FIELDS, PURGE_FIELDS, PAUSE_FIELDS, RESET_FIELDS,
+  STREAM_FIELDS, CONSUMER_FIELDS, KV_FIELDS, OBJECT_FIELDS, PURGE_FIELDS, PAUSE_FIELDS, RESET_FIELDS,
 } from "./configform.js";
 import * as topology from "./topology.js";
 import { initPaneSplitters } from "./splitters.js";
@@ -57,6 +57,13 @@ const appState = {
   // The last stream list, kept so that showing or hiding the KV and object
   // store streams needs no new request
   streams: [],
+
+  // The object store bucket and object on show, and the bucket's objects
+  objBucket: null,
+  objName: null,
+  objects: [],
+  // Aborts the uploads that are running, or null
+  objUpload: null,
 
   // Key name -> its row in the list, for the currently watched bucket
   kvKeys: new Map(),
@@ -310,6 +317,7 @@ function setupTabNavigation() {
 
     if (!nats.isConnected()) return;
     if (name === "kv") loadKvBucketsWrapper();
+    else if (name === "obj") loadObjBuckets();
     else if (name === "stream") loadStreamsWrapper();
     else if (name === "services") loadServices();
   });
@@ -601,6 +609,10 @@ function resetDataPanels() {
   ui.setEmpty(els.kvBucketList, "Not connected");
   ui.setEmpty(els.streamList, "Not connected");
   cleanupKvUi();
+  ui.setEmpty(els.objBucketList, "Not connected");
+  // Or the rest of the files would go to the next connection's bucket
+  appState.objUpload?.abort();
+  clearObjBucket();
 
   appState.currentStream = null;
   appState.streams = [];
@@ -723,6 +735,7 @@ async function showConnected(url, state = "connected") {
 
   const tab = ui.getActiveTab();
   if (tab === "kv") loadKvBucketsWrapper();
+  else if (tab === "obj") loadObjBuckets();
   else if (tab === "stream") loadStreamsWrapper();
   else if (tab === "services") loadServices();
 }
@@ -3068,6 +3081,275 @@ els.kvFilter.addEventListener("input", () => {
   ui.updateKvCount(appState.kvKeys.size);
 });
 els.kvBucketFilter.addEventListener("input", () => ui.filterList(els.kvBucketFilter, els.kvBucketList));
+
+// ============================================================================
+// OBJECT STORE
+// ============================================================================
+
+// Count what was asked for, so that an answer something newer has overtaken is
+// dropped: the pane would otherwise show one object while Delete acts on another.
+let objListSeq = 0;
+let objViewSeq = 0;
+
+async function loadObjBuckets() {
+  const seq = ++objListSeq;
+  try {
+    const buckets = await nats.getObjBuckets();
+    if (seq !== objListSeq) return;
+    const current = buckets.find((b) => b.name === appState.objBucket);
+    ui.renderObjBuckets(buckets, current?.name, selectObjBucket);
+    if (!current) return clearObjBucket();
+    els.btnObjUpload.disabled = els.btnObjDelete.disabled = current.sealed;
+
+    const objects = await nats.getObjects(current.name);
+    if (seq !== objListSeq) return;
+    showObjects(objects);
+  } catch (e) {
+    if (seq !== objListSeq) return;
+    console.error("Load object stores error:", e);
+    ui.setEmpty(appState.objBucket ? els.objList : els.objBucketList, e.message, true);
+    ui.showToast(e.message, "error");
+  }
+}
+
+function showObjects(objects) {
+  const before = appState.objects.find((o) => o.name === appState.objName);
+  appState.objects = objects;
+  const now = objects.find((o) => o.name === appState.objName);
+  ui.renderObjects(objects, now?.name, selectObject);
+  if (!now) clearObject();
+  else if (now.nuid !== before?.nuid) selectObject(now.name); // replaced since
+}
+
+async function selectObjBucket(bucket) {
+  clearObjBucket();
+  appState.objBucket = bucket;
+  ui.highlightObjBucket(bucket);
+  els.objBucketLabel.textContent = els.objBucketLabel.title = bucket;
+  els.objBucketLabel.classList.add("as-typed");
+  els.btnObjEdit.disabled = els.btnObjDeleteBucket.disabled = false;
+  ui.setEmpty(els.objList, "Loading…");
+  await loadObjBuckets(); // brings the bucket's size up to date as well
+}
+
+function clearObject() {
+  objViewSeq++;
+  appState.objName = null;
+  ui.highlightObject(null);
+  ui.renderObjectPreview(null);
+  els.objDetailView.hidden = true;
+  els.objEmptyState.hidden = false;
+}
+
+function clearObjBucket() {
+  objListSeq++;
+  appState.objBucket = null;
+  appState.objects = [];
+  clearObject();
+  els.objBucketLabel.textContent = "Objects";
+  els.objBucketLabel.title = "";
+  els.objBucketLabel.classList.remove("as-typed");
+  els.btnObjEdit.disabled = els.btnObjDeleteBucket.disabled = els.btnObjUpload.disabled = true;
+  els.objCount.hidden = true;
+  ui.setEmpty(els.objList, "Select a bucket");
+}
+
+async function selectObject(name) {
+  const info = appState.objects.find((o) => o.name === name);
+  if (!info) return;
+  const seq = ++objViewSeq;
+  appState.objName = name;
+  ui.highlightObject(name);
+  ui.renderObjectInfo(info);
+  ui.renderObjectPreview(null, "Loading preview…");
+  els.objEmptyState.hidden = true;
+  els.objDetailView.hidden = false;
+  try {
+    const preview = await nats.previewObject(appState.objBucket, name);
+    if (seq === objViewSeq) ui.renderObjectPreview(preview);
+  } catch (e) {
+    if (seq === objViewSeq) ui.renderObjectPreview(null, `No preview: ${e.message}`);
+  }
+}
+
+function handleObjCreate() {
+  dlg.jsonDialog({
+    title: "Create object store bucket",
+    saveLabel: "Create",
+    fields: OBJECT_FIELDS,
+    value: { bucket: "", max_age: 0, max_bytes: -1, storage: "file", num_replicas: 1 },
+    onSave: async (config) => {
+      await nats.createObjBucket(config);
+      ui.showToast(`Bucket ${config.bucket} created`, "success");
+      selectObjBucket(config.bucket);
+    },
+  });
+}
+
+async function handleObjEdit() {
+  const bucket = appState.objBucket;
+  try {
+    dlg.jsonDialog({
+      title: `Edit bucket: ${bucket}`,
+      hint: "The server may still refuse some changes to an existing bucket.",
+      fields: OBJECT_FIELDS,
+      editing: true,
+      value: await nats.getObjBucketConfig(bucket),
+      onSave: async (config) => {
+        if (config.bucket !== bucket) throw new Error("A bucket cannot be renamed.");
+        await nats.updateObjBucket(config);
+        ui.showToast(`Bucket ${bucket} updated`, "success");
+      },
+    });
+  } catch (e) {
+    ui.showToast(e.message, "error");
+  }
+}
+
+async function handleObjDeleteBucket() {
+  const bucket = appState.objBucket;
+  const ok = await dlg.typeToConfirmDialog({
+    title: "Delete object store bucket",
+    message: `This permanently deletes the bucket '${bucket}' and every object in it. It cannot be undone.`,
+    phrase: bucket,
+    confirmLabel: "Delete bucket",
+  });
+  if (!ok) return;
+  try {
+    await nats.destroyObjBucket(bucket);
+    ui.showToast(`Bucket '${bucket}' deleted`, "success");
+  } catch (e) {
+    ui.showToast(e.message, "error");
+  }
+  loadObjBuckets();
+}
+
+async function handleObjDelete() {
+  const { objBucket: bucket, objName: name } = appState;
+  const isLink = !!appState.objects.find((o) => o.name === name)?.options?.link;
+  const ok = await dlg.confirmDialog({
+    title: isLink ? "Delete link" : "Delete object",
+    message: isLink
+      ? `Delete the link '${name}'? What it links to is kept.`
+      : `Permanently delete '${name}' from ${bucket}? An object store keeps no earlier versions, so it cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await nats.deleteObject(bucket, name);
+    ui.showToast(`'${name}' deleted`, "success");
+  } catch (e) {
+    ui.showToast(e.message, "error");
+  }
+  loadObjBuckets();
+}
+
+async function handleObjDownload() {
+  const { objBucket: bucket, objName: name } = appState;
+  try {
+    // The browser takes the download from here and can only say that it
+    // failed, so find out first whether the object is still there
+    await nats.getObjectInfo(bucket, name);
+  } catch (e) {
+    ui.showToast(e.message, "error");
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = nats.objectDownloadUrl(bucket, name);
+  a.download = "";
+  a.click();
+}
+
+/**
+ * Store files in the bucket on show, one after the other. One file can be
+ * given another name first. Nothing is replaced without asking.
+ */
+async function uploadObjects(files) {
+  const bucket = appState.objBucket;
+  if (!files.length || !bucket || els.btnObjUpload.disabled) return;
+  if (appState.objUpload) {
+    ui.showToast("Wait for the running upload to finish, or cancel it", "info");
+    return;
+  }
+  const upload = new AbortController();
+  appState.objUpload = upload;
+  const warn = (e) => e.preventDefault(); // closing the window cancels it
+  let done = 0;
+  try {
+    const items = files.map((file) => ({ file, name: file.name }));
+    if (items.length === 1) {
+      items[0].name = await dlg.promptDialog({
+        title: `Upload to ${bucket}`, label: "Object name", value: files[0].name, confirmLabel: "Upload",
+      });
+      if (!items[0].name) return;
+    }
+
+    const there = new Set((await nats.getObjects(bucket)).map((o) => o.name));
+    const clash = items.filter((i) => there.has(i.name));
+    if (clash.length && !(await dlg.confirmDialog({
+      title: clash.length === 1 ? "Replace object" : `Replace ${clash.length} objects`,
+      message: `Already in ${bucket}: ${clash.slice(0, 5).map((i) => `'${i.name}'`).join(", ")}` +
+        `${clash.length > 5 ? ` and ${clash.length - 5} more` : ""}. Uploading replaces what is there, and that cannot be undone.`,
+      confirmLabel: "Replace",
+      danger: true,
+    }))) return;
+
+    window.addEventListener("beforeunload", warn);
+    for (const { file, name } of items) {
+      upload.signal.throwIfAborted();
+      const count = items.length > 1 ? ` (${done + 1} of ${items.length})` : "";
+      const show = (sent, total) => ui.renderUpload(
+        sent < total
+          ? `${name}${count}: ${utils.formatBytes(sent)} of ${utils.formatBytes(total)}`
+          : `${name}${count}: storing…`,
+        total ? sent / total : 1,
+      );
+      show(0, file.size);
+      await nats.uploadObject(bucket, name, file, { replace: there.has(name), onProgress: show, signal: upload.signal });
+      done++;
+    }
+    ui.showToast(done === 1 ? `'${items[0].name}' uploaded` : `${done} files uploaded`, "success");
+  } catch (e) {
+    const rest = files.length > 1 ? ` (${done} of ${files.length} files were uploaded)` : "";
+    if (upload.signal.aborted) ui.showToast(`Upload cancelled${rest}`, "info");
+    else ui.showToast(e.message + rest, "error");
+  } finally {
+    window.removeEventListener("beforeunload", warn);
+    appState.objUpload = null;
+    ui.renderUpload(null);
+    if (done && nats.isConnected()) loadObjBuckets();
+  }
+}
+
+els.btnObjCreate.addEventListener("click", handleObjCreate);
+els.btnObjRefresh.addEventListener("click", loadObjBuckets);
+els.btnObjEdit.addEventListener("click", handleObjEdit);
+els.btnObjDeleteBucket.addEventListener("click", handleObjDeleteBucket);
+els.btnObjDownload.addEventListener("click", handleObjDownload);
+els.btnObjDelete.addEventListener("click", handleObjDelete);
+els.btnObjCancel.addEventListener("click", () => appState.objUpload?.abort());
+els.btnObjUpload.addEventListener("click", () => els.objFiles.click());
+els.objFiles.addEventListener("change", () => {
+  const files = [...els.objFiles.files];
+  els.objFiles.value = ""; // so that the same file can be picked again
+  uploadObjects(files);
+});
+els.objBucketFilter.addEventListener("input", () => ui.filterList(els.objBucketFilter, els.objBucketList));
+els.objFilter.addEventListener("input", () => ui.filterList(els.objFilter, els.objList));
+
+// A file dropped anywhere else would make the browser open it in place of the
+// app, so the whole window takes the drop and only this pane uses it.
+const dropTarget = (e) => !els.btnObjUpload.disabled && els.objPane.contains(e.target);
+for (const type of ["dragover", "drop", "dragleave"]) {
+  window.addEventListener(type, (e) => {
+    if (!e.dataTransfer?.types.includes("Files") || e.target.matches?.('input[type="file"]')) return;
+    e.preventDefault();
+    els.objPane.classList.toggle("is-drop", type === "dragover" && dropTarget(e));
+    if (type === "dragover") e.dataTransfer.dropEffect = dropTarget(e) ? "copy" : "none";
+    if (type === "drop" && dropTarget(e)) uploadObjects([...e.dataTransfer.files]);
+  });
+}
 
 // ============================================================================
 // STREAM HANDLERS
