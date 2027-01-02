@@ -149,6 +149,9 @@ saved settings stay on the old one. Pick a port once.
 - **Streams:** list with message counts and sizes, create, edit and delete. The
   streams behind KV buckets and object stores are hidden until asked for. The form covers
   the common settings (`7d`, `10GB`), and its JSON view has all of them
+- **Stream health:** which server leads each stream, whether its copies are up to
+  date, and how far behind a mirror or source is. A stream or
+  consumer with too few servers up is listed as unavailable instead of disappearing
 - **Consumers:** the same form and JSON views to create and edit, with
   pending/waiting/ack counts, redeliveries and the time of the last delivery
 - **Failed messages:** what consumers gave up on or rejected, why, and what was in

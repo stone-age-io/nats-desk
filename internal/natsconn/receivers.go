@@ -32,6 +32,8 @@ type Receivers struct {
 	LeafLinks        []LeafLink       `json:"leaf_links"`
 	Streams          []ReceiverStream `json:"streams"`
 	StreamsError     string           `json:"streams_error,omitempty"`
+	// Streams that take the subject but cannot be reached to store it
+	Unavailable []Unavailable `json:"unavailable"`
 }
 
 // LeafLink is a leaf node connection the message would cross, because someone
@@ -63,6 +65,8 @@ type ReceiverStream struct {
 	Retention      string             `json:"retention"`
 	Consumers      []ReceiverConsumer `json:"consumers"`
 	ConsumersError string             `json:"consumers_error,omitempty"`
+	// Consumers that cannot be reached. What they filter on is not known
+	Unavailable []Unavailable `json:"unavailable"`
 }
 
 type ReceiverConsumer struct {
@@ -80,14 +84,7 @@ func (m *Manager) Receivers(ctx context.Context, subject string) (*Receivers, er
 	if err != nil {
 		return nil, err
 	}
-	j, err := m.js()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, receiversTimeout)
-	defer cancel()
-
-	out := &Receivers{Subject: subject, Subscribers: []Subscriber{}, LeafLinks: []LeafLink{}, Streams: []ReceiverStream{}}
+	out := &Receivers{Subject: subject, Subscribers: []Subscriber{}, LeafLinks: []LeafLink{}, Streams: []ReceiverStream{}, Unavailable: []Unavailable{}}
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		if err := out.findSubscribers(ctx, nc); err != nil {
@@ -95,7 +92,7 @@ func (m *Manager) Receivers(ctx context.Context, subject string) (*Receivers, er
 		}
 	})
 	wg.Go(func() {
-		if err := out.findStreams(ctx, j); err != nil {
+		if err := out.findStreams(ctx, nc); err != nil {
 			out.StreamsError = err.Error()
 		}
 	})
@@ -174,11 +171,19 @@ func (r *Receivers) findSubscribers(ctx context.Context, nc *nats.Conn) error {
 	return nil
 }
 
-func (r *Receivers) findStreams(ctx context.Context, j jetstream.JetStream) error {
-	list := j.ListStreams(ctx, jetstream.WithStreamListSubject(r.Subject))
-	for info := range list.Info() {
+func (r *Receivers) findStreams(ctx context.Context, nc *nats.Conn) error {
+	list, err := listStreams(ctx, nc, r.Subject)
+	if errors.Is(err, jetstream.ErrJetStreamNotEnabled) || errors.Is(err, jetstream.ErrJetStreamNotEnabledForAccount) ||
+		errors.Is(err, nats.ErrNoResponders) {
+		return nil // no JetStream, so no streams
+	}
+	if err != nil {
+		return noAnswer(err, "$JS.API.STREAM.LIST")
+	}
+	r.Unavailable = list.Unavailable
+	for _, info := range list.Streams {
 		retention, _ := info.Config.Retention.MarshalJSON()
-		s := ReceiverStream{Name: info.Config.Name, Retention: strings.Trim(string(retention), `"`), Consumers: []ReceiverConsumer{}}
+		s := ReceiverStream{Name: info.Config.Name, Retention: strings.Trim(string(retention), `"`), Consumers: []ReceiverConsumer{}, Unavailable: []Unavailable{}}
 
 		// Consumers filter on the subject as it is stored
 		stored := r.Subject
@@ -189,26 +194,21 @@ func (r *Receivers) findStreams(ctx context.Context, j jetstream.JetStream) erro
 				}
 			}
 		}
-		if err := s.findConsumers(ctx, j, stored); err != nil {
+		if err := s.findConsumers(ctx, nc, stored); err != nil {
 			s.ConsumersError = noAnswer(err, "$JS.API.CONSUMER.LIST."+s.Name).Error()
 		}
 		r.Streams = append(r.Streams, s)
 	}
-	err := list.Err()
-	if errors.Is(err, jetstream.ErrJetStreamNotEnabled) || errors.Is(err, jetstream.ErrJetStreamNotEnabledForAccount) ||
-		errors.Is(err, nats.ErrNoResponders) {
-		return nil // no JetStream, so no streams
-	}
-	return noAnswer(err, "$JS.API.STREAM.LIST")
+	return nil
 }
 
-func (s *ReceiverStream) findConsumers(ctx context.Context, j jetstream.JetStream, stored string) error {
-	stream, err := j.Stream(ctx, s.Name)
+func (s *ReceiverStream) findConsumers(ctx context.Context, nc *nats.Conn, stored string) error {
+	list, err := listConsumers(ctx, nc, s.Name)
 	if err != nil {
 		return err
 	}
-	list := stream.ListConsumers(ctx)
-	for c := range list.Info() {
+	s.Unavailable = list.Unavailable
+	for _, c := range list.Consumers {
 		filters := c.Config.FilterSubjects
 		if c.Config.FilterSubject != "" {
 			filters = []string{c.Config.FilterSubject}
@@ -218,5 +218,5 @@ func (s *ReceiverStream) findConsumers(ctx context.Context, j jetstream.JetStrea
 		}
 	}
 	slices.SortFunc(s.Consumers, func(a, b ReceiverConsumer) int { return cmp.Compare(a.Name, b.Name) })
-	return list.Err()
+	return nil
 }

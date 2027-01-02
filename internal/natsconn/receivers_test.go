@@ -132,7 +132,7 @@ leafnodes { remotes: [ { url: "nats-leaf://`+leafAddr+`" } ] }`)
 	if !slices.Contains(r.LeafLinks, LeafLink{Server: "hub", Peer: "edge"}) {
 		t.Errorf("leaf links %+v", r.LeafLinks)
 	}
-	if fmt.Sprintf("%+v", r.Streams) != "[{Name:ORDERS StoredAs: Retention:limits Consumers:[{Name:all Filters:[] Paused:false} {Name:new Filters:[orders.new orders.x] Paused:false}] ConsumersError:}]" {
+	if fmt.Sprintf("%+v", r.Streams) != "[{Name:ORDERS StoredAs: Retention:limits Consumers:[{Name:all Filters:[] Paused:false} {Name:new Filters:[orders.new orders.x] Paused:false}] ConsumersError: Unavailable:[]}]" {
 		t.Errorf("streams %+v", r.Streams)
 	}
 
@@ -165,8 +165,8 @@ leafnodes { remotes: [ { url: "nats-leaf://`+leafAddr+`" } ] }`)
 
 // Not being allowed to ask must not read as nobody listening.
 func TestReceiversRefused(t *testing.T) {
-	defer func(d time.Duration) { receiversTimeout = d }(receiversTimeout)
-	receiversTimeout = time.Second
+	defer func(a, b time.Duration) { receiversTimeout, listTimeout = a, b }(receiversTimeout, listTimeout)
+	receiversTimeout, listTimeout = time.Second, time.Second
 	s := confServer(t, `
 listen: "127.0.0.1:-1"
 jetstream { store_dir: "STORE" }

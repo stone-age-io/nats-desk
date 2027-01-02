@@ -1220,6 +1220,22 @@ button.disclosure.sm {
   font-size: 0.68rem; font-weight: 400; color: var(--muted-dim);
 }
 #objList .row-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-problem { display: block; color: var(--warn); }
+.row-problem.bad, .list-row.unavailable .row-meta { color: var(--danger); }
+.list-row.unavailable { cursor: default; }
+
+/* Where a stream is kept, under its overview */
+.health { margin-top: var(--s4); font-size: 0.8rem; line-height: 1.5; }
+.health h4 { margin: var(--s3) 0 var(--s1); font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+.health p { margin: 0 0 var(--s2); }
+.health .bad { color: var(--danger); }
+.health ul { list-style: none; margin: 0; padding: 0; }
+.health li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s3); padding: 6px 0; border-top: 1px solid var(--border-soft); }
+.health b { min-width: 110px; overflow-wrap: anywhere; }
+.health-role { color: var(--muted); min-width: 70px; }
+.health-text { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.health .off .health-text { color: var(--warn); }
+
 /* The fixed columns on the right line up at every depth, so counts compare
    down the whole tree */
 .tree-row {

@@ -96,6 +96,7 @@ nats-desk/
 │   ├── main.js ui.js dom.js dialogs.js splitters.js utils.js storage.js
 │   ├── subjecttree.js          # dotted names with counts, as a tree
 │   ├── problems.js             # messages a consumer gave up on
+│   ├── streamhealth.js         # a stream's copies, and how far behind its mirror is
 │   ├── receivers.js            # who a message on a subject would reach
 │   ├── account.js              # JetStream limits, permissions, the account's connections
 │   ├── configform.js           # the form half of the stream, consumer and bucket dialogs
@@ -921,6 +922,33 @@ a `Nats-Msg-Id` sent again makes the stream drop the message as a duplicate.
 count.** Hidden without the count would read as missing. A row shows its size as
 well as its name, so `filterList` matches `data-filter` when a row has one.
 
+**A stream or consumer with no leader to answer for it is listed, as unavailable.**
+The library's `ListStreams` and `ListConsumers` drop the names the server puts under
+`missing`, so one with too few of its servers up vanished from the list. `listAll`
+asks for the pages itself; use it instead of the library's. Details:
+
+- The server can also send it as an ordinary one that holds 0 messages, and a
+  consumer then has no name outside its config. Nobody could be asked, so that is
+  made up, and it is left out.
+- The server waits 4 seconds for a missing one before it answers, so `listTimeout`
+  has to be longer.
+- A page can hold fewer than its limit, because of the missing ones. So the
+  next page starts at the limit and not at the count.
+- It has no details to open, so its row does nothing.
+
+**Stream health is in the overview and on the list row, not in a tab of its own.**
+`streamHealth` in `frontend/streamhealth.js` has the rules. Details:
+
+- A replica's lag is counted in Raft operations and not messages.
+- With exactly a majority of copies current, the stream works until one more fails,
+  and the summary says so. One copy is how many streams are meant to be, so it is
+  explained and not marked as a problem.
+- A mirror that is behind is normal. One that has heard nothing for 30 seconds is
+  not, and its lag is then only what it was when it last heard. The server reports
+  a lag of 0 for an origin it has never reached, so that is checked first.
+- A server that is not in a cluster shows no copies.
+- The overview refreshes like the consumer strips do. The list does not.
+
 **In the subject tree, a count is exactly what its row's pattern selects.**
 `orders.eu.>` does not match `orders.eu`, so a name that is both a subject and a
 branch gets two rows. Purge starts from the row's pattern, so one combined row
@@ -1321,7 +1349,7 @@ field, object uploads and downloads (abandoned, slow, corrupt, never served as a
 request scatter-gather, dropping a replaced connection's status reports, the
 batching/drop accounting, the context editor's round-trip fidelity, creating
 a context (where its creds land, never overwriting, cleaning up), the
-monitoring rate arithmetic, who a subject reaches, what an ordinary user is told about its account, folding STATSZ route pools into one link per peer
+monitoring rate arithmetic, who a subject reaches, listing streams and consumers that cannot be reached, what an ordinary user is told about its account, folding STATSZ route pools into one link per peer
 (and their rates across a reset), which server a `:8222` answer came from, the
 `natsdesk://` argument parsing, the token
 file's accept/reject rules, and the idle countdown quit-on-close relies on -
@@ -1334,7 +1362,7 @@ tests.
 
 `internal/services` is the exception, and so are `internal/natsconn`'s
 `kv_*_test.go` (all but `kv_test.go`), `object_test.go` (here and in
-`internal/api`), `stream_test.go`, `stream_ops_test.go`, `problems_test.go`, `receivers_test.go` and `request_test.go`: they start a real
+`internal/api`), `stream_test.go`, `stream_ops_test.go`, `problems_test.go`, `streamlist_test.go`, `receivers_test.go` and `request_test.go`: they start a real
 `nats-server` in the test process (loopback, random port; JetStream in a temp dir for the KV
 tests). The KV tests pin down which error a stale revision produces and what
 a tombstone does to a create-only write. The request tests pin down that a

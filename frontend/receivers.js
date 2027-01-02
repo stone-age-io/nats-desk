@@ -10,7 +10,7 @@ const count = (n) => n.toLocaleString();
 const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 
 /** Interest retention keeps a message only while some consumer wants it. */
-const drops = (s) => s.retention === "interest" && !s.consumers.length && !s.consumers_error;
+const drops = (s) => s.retention === "interest" && !s.consumers.length && !s.consumers_error && !s.unavailable.length;
 
 /**
  * The answer in groups, and in a sentence or two. An answer with a part
@@ -28,6 +28,9 @@ export function summarize(r) {
   if (direct.length) lines.push(`${plural(direct.length, "subscription")} ${direct.length === 1 ? "gets" : "each get"} a copy.`);
   if (queues.size) lines.push(`One member of ${queues.size === 1 ? "a queue group" : `each of ${count(queues.size)} queue groups`} gets it.`);
   if (keeps.length) lines.push(`${keeps.map((s) => s.name).join(" and ")} ${keeps.length === 1 ? "stores" : "store"} it.`);
+  if (r.unavailable.length) {
+    lines.push(`${r.unavailable.map((s) => s.name).join(" and ")} should store it, but ${r.unavailable.length === 1 ? "is" : "are"} unavailable and cannot now.`);
+  }
   if (!lines.length) {
     if (r.subscribers_error || r.streams_error) lines.push("Nobody found, but not everything could be checked.");
     else if (r.leaf_links.length) lines.push("Nobody on this side, but something across a leaf node link wants it.");
@@ -76,14 +79,20 @@ export function drawReceivers(r) {
 
   out.append(el("h4", "", "Streams"));
   if (r.streams_error) out.append(note(`Could not check: ${r.streams_error}`));
-  else if (!r.streams.length) out.append(note("None"));
+  else if (!r.streams.length && !r.unavailable.length) out.append(note("None"));
+  for (const s of r.unavailable) {
+    out.append(el("p", "", el("b", "", s.name), ", which is unavailable"), note(s.reason || "Too few of the servers that hold it are up."));
+  }
   for (const s of r.streams) {
     out.append(el("p", "", el("b", "", s.name), ...(s.stored_as ? [" stores it as ", el("code", "", s.stored_as)] : []),
       s.consumers.length ? `, for ${plural(s.consumers.length, "consumer")}` : ""));
     if (s.consumers_error) out.append(note(`Could not check its consumers: ${s.consumers_error}`));
     else if (drops(s)) out.append(note("It keeps a message only while a consumer wants it, and none wants this one, so it would be dropped."));
-    else if (!s.consumers.length) out.append(note("No consumer would be given it."));
+    else if (!s.consumers.length && !s.unavailable.length) out.append(note("No consumer would be given it."));
     if (s.consumers.length) out.append(rows(s.consumers, consumer));
+    if (s.unavailable.length) {
+      out.append(note(`Unavailable, so it is not known whether they would get it: ${s.unavailable.map((c) => c.name).join(", ")}`));
+    }
   }
 
   if (r.leaf_links.length) {

@@ -740,6 +740,7 @@ export async function purgeKvValue(bucket, key) {
 
 const streamPath = (name) => `/api/streams/${encodeURIComponent(name)}`;
 
+/** { streams, unavailable: [{ name, reason }] }, the second being those no server answers for. */
 export async function getStreams() {
   return await get("/api/streams");
 }
@@ -776,6 +777,7 @@ export async function deleteStream(name) {
 // JETSTREAM - CONSUMERS
 // ============================================================================
 
+/** { consumers, unavailable: [{ name, reason }] } */
 export async function getConsumers(stream) {
   return await get(`${streamPath(stream)}/consumers`);
 }

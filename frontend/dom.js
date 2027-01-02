@@ -243,6 +243,7 @@ export const els = {
   streamFirstSeq: $("streamFirstSeq"),
   streamLastSeq: $("streamLastSeq"),
   streamConsumerCount: $("streamConsumerCount"),
+  streamHealth: $("streamHealth"),
 
   // --- Streams: consumers ---------------------------------------------------
   consumerList: $("consumerList"),

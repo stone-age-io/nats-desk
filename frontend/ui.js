@@ -9,6 +9,7 @@
 
 import { els } from "./dom.js";
 import * as utils from "./utils.js";
+import { streamHealth } from "./streamhealth.js";
 
 // ============================================================================
 // CONFIGURATION CONSTANTS
@@ -545,20 +546,31 @@ const streamSize = (s) => `${s.state.messages.toLocaleString()} msg${s.state.mes
 /**
  * The streams, each with its message count and size. Those behind KV buckets
  * and object stores are left out unless asked for: a bucket is better looked at
- * as a bucket, and on many servers they outnumber the rest.
+ * as a bucket, and on many servers they outnumber the rest. Those that cannot be
+ * reached come first, because they have nothing to open.
  */
-export function renderStreamList(list, onSelect) {
+export function renderStreamList(list, unavailable, onSelect) {
   const backing = list.filter(isBackingStream).length;
   els.streamBackingRow.hidden = backing === 0;
   els.streamBackingCount.textContent = backing;
 
   const shown = els.streamBackingChk.checked ? list : list.filter((s) => !isBackingStream(s));
   els.streamList.replaceChildren();
-  if (shown.length === 0) {
+  for (const s of unavailable) {
+    const row = metaRow(s.name, "Unavailable: no answer", () => {});
+    row.classList.add("unavailable");
+    row.setAttribute("aria-disabled", "true");
+    row.title = s.reason || "The stream exists, but too few of the servers that hold it are up. Its messages come back with them.";
+    els.streamList.append(row);
+  }
+  if (shown.length === 0 && unavailable.length === 0) {
     setEmpty(els.streamList, backing ? "Only KV and object stores here" : "No streams found");
     return;
   }
-  shown.forEach((s) => els.streamList.append(metaRow(s.config.name, streamSize(s), onSelect)));
+  shown.forEach((s) => {
+    els.streamList.append(metaRow(s.config.name, "", onSelect));
+    updateStreamRow(s);
+  });
 }
 
 export function highlightStream(name) {
@@ -567,8 +579,15 @@ export function highlightStream(name) {
 
 /** Bring a stream's row up to date with an answer that is newer than the list. */
 export function updateStreamRow(info) {
-  const size = streamRow(info.config.name)?.querySelector(".row-meta");
-  if (size) size.textContent = streamSize(info);
+  const meta = streamRow(info.config.name)?.querySelector(".row-meta");
+  if (!meta) return;
+  const { level, short } = streamHealth(info);
+  meta.textContent = streamSize(info);
+  if (!level) return;
+  const problem = document.createElement("span");
+  problem.className = `row-problem ${level}`;
+  problem.textContent = short;
+  meta.append(problem);
 }
 
 /** Small button for a consumer or message row; main.js handles the click. */
@@ -588,6 +607,20 @@ const PROGRESS_PARTS = [
   ["to-come", "not delivered"],
 ];
 
+/** There is nothing to show for it, and no button on it would get an answer. */
+function unavailableConsumerRow(key, c) {
+  const row = document.createElement("div");
+  row.className = "consumer-row unavailable";
+  row.dataset.name = key;
+  const name = document.createElement("b");
+  name.textContent = c.name;
+  const why = document.createElement("div");
+  why.className = "row-problem bad";
+  why.textContent = `Unavailable: ${c.reason || "too few of the servers that hold it are up"}`;
+  row.append(name, why);
+  return row;
+}
+
 /**
  * A stream's consumers, each with a strip showing how far along it has got.
  * Every strip runs from the stream's first message to its last, so they can
@@ -596,10 +629,11 @@ const PROGRESS_PARTS = [
  * Rows are updated in place rather than rebuilt: this runs every few seconds,
  * and replacing a row under the pointer would lose the click on its buttons.
  */
-export function renderStreamConsumers(consumers, state) {
-  els.consumerTabCount.textContent = consumers.length;
+export function renderStreamConsumers({ consumers, unavailable }, state) {
+  const total = consumers.length + unavailable.length;
+  els.consumerTabCount.textContent = total;
 
-  if (consumers.length === 0) {
+  if (total === 0) {
     setEmpty(els.consumerList, "No consumers on this stream");
     return;
   }
@@ -611,7 +645,14 @@ export function renderStreamConsumers(consumers, state) {
   ends[0].textContent = state.messages ? `#${state.first_seq.toLocaleString()}` : "";
   ends[1].textContent = state.messages ? `#${state.last_seq.toLocaleString()}` : "The stream is empty";
 
-  const want = [scale, ...consumers.map((c) => {
+  // Named apart, so that one which comes back gets a whole new row
+  const gone = unavailable.map((c) => {
+    const key = `unavailable ${c.name}`; // no consumer has a space in its name
+    const row = old.get(key) || unavailableConsumerRow(key, c);
+    old.delete(key);
+    return row;
+  });
+  const want = [scale, ...gone, ...consumers.map((c) => {
     const row = old.get(c.name) || createConsumerRow(c);
     old.delete(c.name);
     updateConsumerRow(row, c, state);

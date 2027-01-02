@@ -364,6 +364,10 @@ func (m *Manager) EndlessConsumers(ctx context.Context) ([]Endless, error) {
 	if err != nil {
 		return nil, err
 	}
+	nc, err := m.conn()
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, problemsTimeout)
 	defer cancel()
 
@@ -373,21 +377,17 @@ func (m *Manager) EndlessConsumers(ctx context.Context) ([]Endless, error) {
 		if info.State.Consumers == 0 {
 			continue
 		}
-		s, err := j.Stream(ctx, info.Config.Name)
+		consumers, err := listConsumers(ctx, nc, info.Config.Name)
 		if errors.Is(err, jetstream.ErrStreamNotFound) {
 			continue // deleted meanwhile
 		}
 		if err != nil {
 			return nil, streamErr(info.Config.Name, err)
 		}
-		consumers := s.ListConsumers(ctx)
-		for c := range consumers.Info() {
+		for _, c := range consumers.Consumers {
 			if c.Config.MaxDeliver <= 0 && c.Config.AckPolicy != jetstream.AckNonePolicy {
 				out = append(out, Endless{Stream: c.Stream, Consumer: c.Name, Retrying: c.NumRedelivered})
 			}
-		}
-		if err := consumers.Err(); err != nil {
-			return nil, streamErr(info.Config.Name, err)
 		}
 	}
 	if err := streams.Err(); err != nil {

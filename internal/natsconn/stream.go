@@ -1,10 +1,13 @@
 package natsconn
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -20,20 +23,116 @@ import (
 // STREAMS
 // ============================================================================
 
-func (m *Manager) Streams(ctx context.Context) ([]*jetstream.StreamInfo, error) {
-	j, err := m.js()
+// StreamList is every stream, with those that cannot be reached kept apart.
+type StreamList struct {
+	Streams     []*jetstream.StreamInfo `json:"streams"`
+	Unavailable []Unavailable           `json:"unavailable"`
+}
+
+// ConsumerList is a stream's consumers, in the same two parts.
+type ConsumerList struct {
+	Consumers   []*jetstream.ConsumerInfo `json:"consumers"`
+	Unavailable []Unavailable             `json:"unavailable"`
+}
+
+// Unavailable is a stream or consumer that exists, but has no leader to answer
+// for it: too few of the servers that hold it are up.
+type Unavailable struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason,omitempty"` // only when the server gives one
+}
+
+// For one page. Before it calls a stream or consumer missing, the server waits 4
+// seconds for it.
+var listTimeout = 8 * time.Second
+
+func (m *Manager) Streams(ctx context.Context) (*StreamList, error) {
+	nc, err := m.conn()
 	if err != nil {
 		return nil, err
 	}
-	out := []*jetstream.StreamInfo{}
-	lister := j.ListStreams(ctx)
-	for info := range lister.Info() {
-		out = append(out, info)
-	}
-	if err := lister.Err(); err != nil {
+	list, err := listStreams(ctx, nc, "")
+	if err != nil {
 		return nil, fmt.Errorf("failed to list streams: %w", err)
 	}
-	return out, nil
+	return list, nil
+}
+
+// listStreams lists the streams that take a subject, or all of them for "".
+func listStreams(ctx context.Context, nc *nats.Conn, subject string) (*StreamList, error) {
+	streams, gone, err := listAll(ctx, nc, "STREAM.LIST", subject, func(s *jetstream.StreamInfo) string { return s.Config.Name })
+	return &StreamList{Streams: streams, Unavailable: gone}, err
+}
+
+func listConsumers(ctx context.Context, nc *nats.Conn, stream string) (*ConsumerList, error) {
+	consumers, gone, err := listAll(ctx, nc, "CONSUMER.LIST."+stream, "", func(c *jetstream.ConsumerInfo) string {
+		return cmp.Or(c.Name, c.Config.Name, c.Config.Durable)
+	})
+	return &ConsumerList{Consumers: consumers, Unavailable: gone}, err
+}
+
+// listAll asks for every page of a list. The library's own ListStreams and
+// ListConsumers leave out the names of those that cannot be reached, and one
+// that has lost its servers would just vanish.
+func listAll[T any](ctx context.Context, nc *nats.Conn, api, subject string, name func(T) string) ([]T, []Unavailable, error) {
+	found, unavailable := []T{}, []Unavailable{}
+	ask := func(offset int) (total, limit int, err error) {
+		ctx, cancel := context.WithTimeout(ctx, listTimeout)
+		defer cancel()
+		body, err := json.Marshal(struct {
+			Offset  int    `json:"offset"`
+			Subject string `json:"subject,omitempty"`
+		}{offset, subject})
+		if err != nil {
+			return 0, 0, err
+		}
+		msg, err := nc.RequestWithContext(ctx, jetstream.DefaultAPIPrefix+api, body)
+		if err != nil {
+			return 0, 0, err
+		}
+		var page struct {
+			Error     *jetstream.APIError `json:"error"`
+			Total     int                 `json:"total"`
+			Limit     int                 `json:"limit"`
+			Streams   []T                 `json:"streams"`
+			Consumers []T                 `json:"consumers"`
+			Missing   []string            `json:"missing"`
+			Offline   map[string]string   `json:"offline"`
+		}
+		if err := json.Unmarshal(msg.Data, &page); err != nil {
+			return 0, 0, err
+		}
+		if page.Error != nil {
+			return 0, 0, page.Error
+		}
+
+		gone := map[string]string{}
+		for _, n := range page.Missing {
+			gone[n] = ""
+		}
+		maps.Copy(gone, page.Offline)
+		for _, n := range slices.Sorted(maps.Keys(gone)) {
+			unavailable = append(unavailable, Unavailable{Name: n, Reason: gone[n]})
+		}
+		for _, one := range append(page.Streams, page.Consumers...) {
+			// A missing one can be here too, as holding nothing. That is made
+			// up: nobody could be asked.
+			if _, missing := gone[name(one)]; !missing {
+				found = append(found, one)
+			}
+		}
+		return page.Total, page.Limit, nil
+	}
+	for offset := 0; ; {
+		total, limit, err := ask(offset)
+		if err != nil {
+			return nil, nil, err
+		}
+		offset += limit
+		if limit <= 0 || offset >= total {
+			return found, unavailable, nil
+		}
+	}
 }
 
 func (m *Manager) StreamInfo(ctx context.Context, name string) (*jetstream.StreamInfo, error) {
@@ -248,24 +347,23 @@ func streamErr(name string, err error) error {
 // CONSUMERS
 // ============================================================================
 
-func (m *Manager) Consumers(ctx context.Context, stream string) ([]*jetstream.ConsumerInfo, error) {
+func (m *Manager) Consumers(ctx context.Context, stream string) (*ConsumerList, error) {
 	j, err := m.js()
 	if err != nil {
 		return nil, err
 	}
-	s, err := j.Stream(ctx, stream)
+	nc, err := m.conn()
 	if err != nil {
+		return nil, err
+	}
+	if _, err := j.Stream(ctx, stream); err != nil { // also checks the name
 		return nil, streamErr(stream, err)
 	}
-	out := []*jetstream.ConsumerInfo{}
-	lister := s.ListConsumers(ctx)
-	for info := range lister.Info() {
-		out = append(out, info)
-	}
-	if err := lister.Err(); err != nil {
+	list, err := listConsumers(ctx, nc, stream)
+	if err != nil {
 		return nil, fmt.Errorf("failed to list consumers: %w", err)
 	}
-	return out, nil
+	return list, nil
 }
 
 func (m *Manager) ConsumerInfo(ctx context.Context, stream, consumer string) (*jetstream.ConsumerInfo, error) {

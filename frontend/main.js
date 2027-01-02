@@ -22,6 +22,7 @@ import { buildTree, renderTree, treeRows } from "./subjecttree.js";
 import * as prob from "./problems.js";
 import { renderAccount } from "./account.js";
 import { drawReceivers } from "./receivers.js";
+import { renderStreamHealth, renderStreamSilent } from "./streamhealth.js";
 import { initPaneSplitters } from "./splitters.js";
 
 // ============================================================================
@@ -65,6 +66,7 @@ const appState = {
   // The last stream list, kept so that showing or hiding the KV and object
   // store streams needs no new request
   streams: [],
+  streamsUnavailable: [], // [{ name, reason }]
 
   // The object store bucket and object on show, and the bucket's objects
   objBucket: null,
@@ -627,6 +629,7 @@ function resetDataPanels() {
 
   appState.currentStream = null;
   appState.streams = [];
+  appState.streamsUnavailable = [];
   els.streamBackingRow.hidden = true;
   els.streamDetailView.hidden = true;
   els.streamEmptyState.hidden = false;
@@ -3453,7 +3456,7 @@ async function handleStreamEdit() {
 }
 
 function showStreamList() {
-  ui.renderStreamList(appState.streams, (name) => selectStreamWrapper(name));
+  ui.renderStreamList(appState.streams, appState.streamsUnavailable, (name) => selectStreamWrapper(name));
   if (els.streamFilter.value) ui.filterList(els.streamFilter, els.streamList);
   if (appState.currentStream) ui.highlightStream(appState.currentStream);
 }
@@ -3461,7 +3464,8 @@ function showStreamList() {
 async function loadStreamsWrapper() {
   ui.setEmpty(els.streamList, "Loading…");
   try {
-    const list = await nats.getStreams();
+    const { streams: list, unavailable } = await nats.getStreams();
+    appState.streamsUnavailable = unavailable;
     list.sort((a, b) => a.config.name.localeCompare(b.config.name));
     appState.streams = list;
     showStreamList();
@@ -3493,6 +3497,8 @@ function showStreamInfo(info) {
   els.streamConsumerCount.textContent = state.consumer_count;
   els.consumerTabCount.textContent = state.consumer_count;
   els.subjTabCount.textContent = (state.num_subjects || 0).toLocaleString();
+
+  renderStreamHealth(els.streamHealth, info);
 
   const kept = appState.streams.findIndex((s) => s.config.name === conf.name);
   if (kept >= 0) appState.streams[kept] = info;
@@ -3744,10 +3750,10 @@ async function loadConsumers({ quiet = false } = {}) {
 
   try {
     // Together, because the strips place one against the other
-    const [info, consumers] = await Promise.all([nats.getStreamInfo(stream), nats.getConsumers(stream)]);
+    const [info, list] = await Promise.all([nats.getStreamInfo(stream), nats.getConsumers(stream)]);
     if (stale()) return;
     showStreamInfo(info);
-    ui.renderStreamConsumers(consumers, info.state);
+    ui.renderStreamConsumers(list, info.state);
   } catch (e) {
     if (stale()) return;
     console.error("Load consumers error:", e);
@@ -3769,14 +3775,32 @@ const consumersOnScreen = () =>
   nats.isConnected() && appState.currentStream && !document.hidden && !els.streamDetailView.hidden &&
   ui.getActiveTab() === "stream" && !els.consumerList.closest(".subtab-panel").hidden;
 
+const overviewOnScreen = () =>
+  nats.isConnected() && appState.currentStream && !document.hidden && !els.streamDetailView.hidden &&
+  ui.getActiveTab() === "stream" && !els.streamHealth.closest(".subtab-panel").hidden;
+
+/** A replica catching up, or a server going down, is worth watching live. */
+async function refreshOverview() {
+  const stream = appState.currentStream;
+  const load = streamLoadSeq;
+  const stale = () => load !== streamLoadSeq || appState.currentStream !== stream;
+  try {
+    const info = await nats.getStreamInfo(stream);
+    if (!stale()) showStreamInfo(info);
+  } catch (e) {
+    if (!stale()) renderStreamSilent(els.streamHealth, e.message);
+  }
+}
+
 /**
- * Keep the strips moving while someone can see them. The next ask waits for
+ * Keep the strips moving while someone can see them, and the overview. The next ask waits for
  * this one, and for ten times as long as it took, so a slow server or a
  * stream with thousands of consumers is asked less often.
  */
 async function consumerRefreshLoop() {
   const start = performance.now();
   if (consumersOnScreen()) await loadConsumers({ quiet: true });
+  else if (overviewOnScreen()) await refreshOverview();
   const took = performance.now() - start;
   setTimeout(consumerRefreshLoop, Math.max(CONSUMER_REFRESH_MS, took * 10));
 }
