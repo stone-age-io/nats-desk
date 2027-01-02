@@ -87,36 +87,102 @@ export function jetStreamGroups(js) {
 /** Permissions in one direction, as { all, allow, deny }. */
 export function permission(p) {
   const allow = p?.allow || [];
-  return { all: !allow.length, allow, deny: p?.deny || [] };
+  return { all: !allow.length || allow.includes(">"), allow, deny: p?.deny || [] };
 }
 
-/** Every server's share of the account, added up. */
+/** What the servers count for the account, added up. */
 export function accountTotals(statz) {
   // Not num_subscriptions: it counts the server's own as well
-  const sum = { conns: 0, leafnodes: 0, slow: 0 };
+  // or leafnodes: both ends of a link count it
+  const sum = { conns: 0, slow: 0 };
   for (const reply of statz || []) {
     for (const a of reply.data?.account_statz || []) {
       sum.conns += a.conns || 0;
-      sum.leafnodes += a.leafnodes || 0;
       sum.slow += a.slow_consumers || 0;
     }
   }
   return sum;
 }
 
-/** The connections, busiest first, and how many there are beyond those sent. */
+/** What to call a connection: { text, unnamed }. Giving a name is optional. */
+export function connectionName(c) {
+  const name = c.name || c.mqtt_client;
+  if (name) return { text: name, unnamed: false };
+  const who = connectionLogin(c) || (c.lang ? `${c.lang} ${c.version || ""}`.trim() : `connection ${c.cid}`);
+  return { text: `unnamed, ${who}`, unnamed: true };
+}
+
+/** The user it logged in as, or "". */
+function connectionLogin(c) {
+  // With a JWT the user is a public key, and the JWT has the name
+  try {
+    const claims = c.jwt.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
+    const { name } = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(claims), (b) => b.charCodeAt(0))));
+    if (name) return name;
+  } catch { /* no JWT, or one the server will not show */ }
+  const user = c.authorized_user || "";
+  return user === "[REDACTED]" ? "" : user; // a token
+}
+
+/** "1d2h26m25s" from the server as "1d 2h". */
+const shortUptime = (s) => (s || "-").match(/\d+[a-z]+/g)?.slice(0, 2).join(" ") || "-";
+
+/**
+ * The clients, busiest first, the leaf node links apart, and how many clients
+ * there are, which can be more than the servers sent.
+ */
 export function accountConnections(view) {
-  const list = [];
+  const clients = [];
+  const ends = [];
   let total = 0;
   for (const reply of view.connz || []) {
     total += reply.data?.total || 0;
     for (const c of reply.data?.connections || []) {
       const server = reply.server?.name || reply.data.server_id;
-      list.push({ ...c, server, ours: reply.data.server_id === view.server_id && c.cid === view.client_id });
+      const ours = reply.data.server_id === view.server_id && c.cid === view.client_id;
+      (c.kind === "Leafnode" ? ends : clients).push({ ...c, server, ours });
     }
   }
-  list.sort((a, b) => b.ours - a.ours || (b.in_msgs + b.out_msgs) - (a.in_msgs + a.out_msgs) || a.cid - b.cid);
-  return { list, total: Math.max(total, list.length), servers: (view.connz || []).length };
+  clients.sort((a, b) => b.ours - a.ours || (b.in_msgs + b.out_msgs) - (a.in_msgs + a.out_msgs) || a.cid - b.cid);
+
+  // Both ends of a link can answer. The end that accepted it knows the other
+  // server's name; the end that dialled out has no name for it. So a dialled
+  // one is left out when its own server is among the accepted.
+  const links = ends.filter((e) => e.name);
+  const accepted = links.map((l) => l.name);
+  for (const e of ends.filter((e) => !e.name)) {
+    const i = accepted.indexOf(e.server);
+    if (i >= 0) accepted.splice(i, 1);
+    else links.push(e);
+  }
+  links.sort((a, b) => (a.name || a.ip).localeCompare(b.name || b.ip));
+  return {
+    clients,
+    links,
+    total: Math.max(total - ends.length, clients.length),
+    partial: total > clients.length + ends.length,
+    servers: (view.connz || []).length,
+  };
+}
+
+const COLUMNS = [
+  { key: "name", label: "Name", of: (c) => { const n = connectionName(c); return (n.unnamed ? "\uffff" : "") + n.text.toLowerCase(); } },
+  { key: "address", label: "Address", of: (c) => `${c.ip}:${c.port}` },
+  { key: "subs", label: "Subs", num: true, of: (c) => c.subscriptions || 0 },
+  { key: "published", label: "Published", num: true, of: (c) => c.in_msgs || 0 },
+  { key: "delivered", label: "Delivered", num: true, of: (c) => c.out_msgs || 0 },
+  { key: "waiting", label: "Waiting", num: true, of: (c) => c.pending_bytes || 0 },
+  { key: "up", label: "Up for", num: true, of: (c) => -Date.parse(c.start) || 0 },
+  { key: "server", label: "Server", of: (c) => c.server },
+];
+
+/** Sorted by a column, or as they are for no sort. */
+export function sortConnections(list, sort) {
+  const col = COLUMNS.find((c) => c.key === sort?.key);
+  if (!col) return list;
+  const dir = sort.desc ? -1 : 1;
+  const compare = (a, b) => (col.num ? a - b : a.localeCompare(b, undefined, { numeric: true }));
+  return [...list].sort((a, b) => dir * compare(col.of(a), col.of(b)) || a.cid - b.cid);
 }
 
 // ============================================================================
@@ -187,35 +253,72 @@ function drawLogin(view) {
   );
 }
 
+let connSort = null; // { key, desc }, kept while the view is asked for again
+
+function connectionRow(c, servers) {
+  const { text, unnamed } = connectionName(c);
+  const name = el("td", "name", unnamed ? el("span", "acct-unnamed", text) : text);
+  const login = connectionLogin(c);
+  name.title = [text, login && `User ${login}`, c.lang && `${c.lang} ${c.version || ""}`, `Connection ${c.cid}`].filter(Boolean).join("\n");
+  if (c.ours) name.append(" ", el("span", "badge badge-sub", "This app"));
+  const up = el("td", "num", shortUptime(c.uptime));
+  up.title = c.uptime || "";
+  return el("tr", "", name, el("td", "", `${c.ip}:${c.port}`),
+    el("td", "num", count(c.subscriptions || 0)), el("td", "num", count(c.in_msgs || 0)),
+    el("td", "num", count(c.out_msgs || 0)), el("td", "num", utils.formatBytes(c.pending_bytes || 0)),
+    up, ...(servers > 1 ? [el("td", "", c.server)] : []));
+}
+
+/** The table of clients. A click on a column sorts by it, and again turns it round. */
+function connectionTable(clients, servers) {
+  const columns = COLUMNS.filter((c) => c.key !== "server" || servers > 1);
+  const body = el("tbody");
+  const heads = columns.map((col) => {
+    const button = el("button", "", col.label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      // The largest number first, the first name first
+      connSort = { key: col.key, desc: connSort?.key === col.key ? !connSort.desc : !!col.num };
+      fill();
+    });
+    return el("th", col.num ? "num" : "", button);
+  });
+  const fill = () => {
+    columns.forEach((col, i) => {
+      if (connSort?.key === col.key) heads[i].setAttribute("aria-sort", connSort.desc ? "descending" : "ascending");
+      else heads[i].removeAttribute("aria-sort");
+    });
+    body.replaceChildren(...sortConnections(clients, connSort).slice(0, MAX_CONNECTIONS).map((c) => connectionRow(c, servers)));
+  };
+  fill();
+  return el("table", "mon-table acct-table", el("thead", "", el("tr", "", ...heads)), body);
+}
+
+function drawLink(l) {
+  return el("li", "", `${l.server} \u2194 ${l.name || `${l.ip}:${l.port}`}`,
+    el("span", "acct-label", ` \u00b7 up ${shortUptime(l.uptime)} \u00b7 ${count(l.in_msgs || 0)} in, ${count(l.out_msgs || 0)} out`));
+}
+
 function drawConnections(view) {
   const t = accountTotals(view.statz);
-  const facts = view.statz_error ? [] : [
-    plural(t.conns, "connection"),
-    ...(t.leafnodes ? [plural(t.leafnodes, "leaf node")] : []),
-  ];
-  const head = [
-    ...(facts.length ? [el("p", "acct-text", facts.join(" · "))] : []),
-    ...(t.slow ? [el("p", "acct-text bad", `${plural(t.slow, "slow consumer")}: clients that fell behind, so the server dropped their messages or cut them off`)] : []),
-  ];
+  const slow = t.slow
+    ? [el("p", "acct-text bad", `${plural(t.slow, "slow consumer")}: clients that fell behind, so the server dropped their messages or cut them off`)]
+    : [];
+  const title = "Connections in this account";
   if (view.connz_error) {
-    return section("Connections in this account", ...head, el("p", "acct-text", `The server did not list them: ${view.connz_error}`));
+    return [section(title, ...(view.statz_error ? [] : [el("p", "acct-text", plural(t.conns, "connection"))]), ...slow,
+      el("p", "acct-text", `The server did not list them: ${view.connz_error}`))];
   }
 
-  const { list, total, servers } = accountConnections(view);
-  const columns = ["Name", "Address", "Subs", "Published", "Delivered", "Waiting", "Up for", ...(servers > 1 ? ["Server"] : [])];
-  const body = list.slice(0, MAX_CONNECTIONS).map((c) => {
-    const name = el("td", "name", c.name || c.mqtt_client || `#${c.cid}`);
-    name.title = [c.name, c.lang && `${c.lang} ${c.version || ""}`, `connection ${c.cid}`].filter(Boolean).join("\n");
-    if (c.ours) name.append(" ", el("span", "badge badge-sub", "This app"));
-    return el("tr", "", name, el("td", "", `${c.ip}:${c.port}`),
-      el("td", "num", count(c.subscriptions || 0)), el("td", "num", count(c.in_msgs || 0)),
-      el("td", "num", count(c.out_msgs || 0)), el("td", "num", utils.formatBytes(c.pending_bytes || 0)),
-      el("td", "", c.uptime || "-"), ...(servers > 1 ? [el("td", "", c.server)] : []));
-  });
-  const table = el("table", "mon-table acct-table",
-    el("thead", "", el("tr", "", ...columns.map((c) => el("th", "", c)))), el("tbody", "", ...body));
-  return section("Connections in this account", ...head, el("div", "acct-scroll", table),
-    ...(total > body.length ? [el("p", "muted-xs", `${count(body.length)} of ${count(total)}, the busiest of those the server sent`)] : []));
+  const { clients, links, total, partial, servers } = accountConnections(view);
+  const shown = Math.min(clients.length, MAX_CONNECTIONS);
+  return [
+    section(title, el("p", "acct-text", plural(total, "connection")), ...slow,
+      el("div", "acct-scroll", connectionTable(clients, servers)),
+      ...(total > shown ? [el("p", "muted-xs", `Showing ${count(shown)} of ${count(total)}.` +
+        (partial ? " The servers did not send them all, so sorting covers only those they did." : ""))] : [])),
+    ...(links.length ? [section("Leaf node links", el("ul", "acct-links", ...links.map(drawLink)))] : []),
+  ];
 }
 
 /** Fill the box. `raw` draws the whole answer, for what this leaves out. */
@@ -226,6 +329,6 @@ export function renderAccount(box, view, raw) {
   raw(pre, view);
   const details = el("details", "acct-raw", el("summary", "", "Everything the server answered"), pre);
   details.open = !!open;
-  box.replaceChildren(el("div", "acct", drawJetStream(view), drawLogin(view), drawConnections(view), details));
+  box.replaceChildren(el("div", "acct", drawJetStream(view), drawLogin(view), ...drawConnections(view), details));
   box.scrollTop = top;
 }

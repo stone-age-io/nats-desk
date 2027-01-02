@@ -88,6 +88,9 @@ accounts {
 	if !strings.Contains(string(app.User), `"deny":["secret.`) {
 		t.Errorf("permissions: %s", app.User)
 	}
+	if len(app.Connz) != 1 || !strings.Contains(string(app.Connz[0]), `"authorized_user":"app"`) {
+		t.Errorf("who is connected: %s", app.Connz)
+	}
 	if v := view("plain"); v.JetStream != nil || !strings.Contains(v.JetStreamError, "not enabled for account") {
 		t.Errorf("no JetStream: %s, %q", v.JetStream, v.JetStreamError)
 	}

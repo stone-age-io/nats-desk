@@ -1424,7 +1424,7 @@ export function isNewestFirst() {
 export function setNewestFirst(value, { reflow = true } = {}) {
   newestFirst = !!value;
 
-  els.btnLogOrder.textContent = newestFirst ? "⬆ newest first" : "⬇ newest last";
+  els.btnLogOrder.textContent = newestFirst ? "⬆ Newest first" : "⬇ Newest last";
   els.btnLogOrder.title = newestFirst
     ? "New messages arrive at the top - click for newest last"
     : "New messages arrive at the bottom - click for newest first";

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nats-io/jsm.go/api"
 	"github.com/nats-io/jsm.go/serverdata"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
 
@@ -58,10 +59,10 @@ func (m *Monitor) Account() (*AccountView, error) {
 	view.ClientID, _ = nc.GetClientID()
 	log := api.NewDiscardLogger()
 
-	gather := func(subject string, into *[]json.RawMessage, failed *string) func() {
+	gather := func(subject string, req any, into *[]json.RawMessage, failed *string) func() {
 		return func() {
 			// Every server in a cluster answers for the part it is holding
-			replies, err := serverdata.DoReq(context.Background(), nil, subject, 0, nc, accTimeout, log)
+			replies, err := serverdata.DoReq(context.Background(), req, subject, 0, nc, accTimeout, log)
 			if err != nil {
 				*failed = err.Error()
 				return
@@ -81,8 +82,9 @@ func (m *Monitor) Account() (*AccountView, error) {
 			view.User = msg.Data
 		},
 		func() { view.JetStream, view.JetStreamError = jetStreamInfo(nc) },
-		gather(accStatzSubj, &view.Statz, &view.StatzError),
-		gather(accConnzSubj, &view.Connz, &view.ConnzError),
+		gather(accStatzSubj, nil, &view.Statz, &view.StatzError),
+		// With who each one logged in as, for those that gave no name
+		gather(accConnzSubj, server.ConnzOptions{Username: true}, &view.Connz, &view.ConnzError),
 	} {
 		wg.Go(ask)
 	}

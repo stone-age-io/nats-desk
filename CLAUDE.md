@@ -436,11 +436,20 @@ log looks like any other message and nothing can answer it. The log shows it,
 and Reply loads it into the composer's subject. Reply also *clears* the
 reply-to box, because an answer that itself asks for an answer is almost never
 meant, and a stale reply-to left over from an earlier publish would go out
-with it unseen. Reply-to applies to Pub only; Req always makes its own inbox.
+with it unseen. Reply-to applies to Publish only; a request always makes its own inbox.
 nats.go rejects a bad reply subject with the same `ErrBadSubject` as a bad
 subject, so the error names both fields rather than blaming the wrong one.
 
-**Req takes the first reply unless asked for all of them.** That is core NATS
+**The composer is in one mode, Publish or Request.** It shows that mode's options
+and button only, because in one row nothing said that Reply-to and Confirm stored do
+nothing for a request. Ctrl+Enter does what the mode says. Anything that fills the
+composer for one of them has to call `setSendMode`: Reply publishes, and Open in
+Messaging from Services requests. A template keeps its mode.
+
+**The subscribe options are closed, so the line says what they would do.** A queue
+group, or system subjects hidden, changes what the next subscription shows.
+
+**A request takes the first reply unless asked for all of them.** That is core NATS
 request-reply: every subscriber gets the request and the requester keeps
 whichever answer arrives first, so `$SRV.PING` with three services shows one.
 "All replies" is a scatter-gather on its own inbox, and it waits for the
@@ -597,6 +606,11 @@ heartbeat and so stays live, unlike the answer below it. Choices to keep:
 - A summary line for a server the grid does not know cannot be clicked,
   because there would be no row to filter to.
 
+**Monitor opens on Account, and the Servers pane is hidden until something can
+fill it.** Account is the only part that works with no setup. Each source is one
+line with a Set up button, and connecting one brings the pane back and switches
+to Server.
+
 **A source that is set up collapses to one line.** The system-account card
 shows the context name, or the host when there is none, with the server
 count and Disconnect. The `:8222` card shows the first URL and how many more,
@@ -680,6 +694,13 @@ the model and the drawing. Details:
 - An account can have a limit per replica count (`tiers`). The totals beside them
   then carry no limits, so each tier is drawn and the totals are not.
 - The reserved part is striped, so it does not depend on telling two blues apart.
+- Both ends of a leaf link answer CONNZ, and STATZ counts it at both. The end that
+  accepted it knows the other server's name and the end that dialled has none, so
+  `accountConnections` leaves out a dialled end whose own server is among the
+  accepted. Links are listed apart from the clients.
+- A client that gave no name is shown by its login, which CONNZ sends only when
+  asked (`auth`). With a JWT the login is a public key and the name is in the JWT.
+  `name_tag` is the account's name and not the user's.
 
 **An event row says who and why.** The backend always sent the whole event
 body; the row showed only the kind and the server. It now picks account, user,
@@ -905,7 +926,7 @@ streams that take it and their consumers. Details:
   is not said to store it.
 - Accounts that import the subject cannot be seen from here, and the dialog says so.
 
-**"Confirm stored" is a choice, not how Pub works.** A plain publish cannot
+**"Confirm stored" is a choice, not how Publish works.** A plain publish cannot
 know whether a stream kept the message, and waiting for an answer would fail
 on every subject no stream takes. `PublishStored` words each failure by what is
 known: with a timeout, ordinary subscribers may well have had the message. It

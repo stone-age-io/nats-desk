@@ -400,8 +400,15 @@ body[data-conn="reconnecting"] #statusText { color: var(--warn); }
     var(--gutter)
     minmax(0, 1fr);
 }
+/* Until a source that can see servers is set up */
+.panes-monitor.no-servers {
+  grid-template-columns:
+    clamp(var(--min-col), var(--c0, 300px), calc(100% - var(--gutter) - var(--min-flex)))
+    var(--gutter)
+    minmax(0, 1fr);
+}
 
-.source-list { padding: var(--s3); }
+.list-scroll.source-list { padding: var(--s3); }
 
 .source-card {
   border: 1px solid var(--border);
@@ -415,7 +422,8 @@ body[data-conn="reconnecting"] #statusText { color: var(--warn); }
 .source-card textarea { width: 100%; resize: vertical; }
 
 .source-head { display: flex; align-items: center; gap: var(--s2); }
-.source-head strong { font-size: 0.82rem; }
+.source-head strong { font-size: 0.82rem; flex: 1; }
+.source-note.source-hint { margin: 0 0 var(--s3); }
 
 /* Grey until a source reports itself live, so the panel is a status display
    and not just a form. */
@@ -511,6 +519,16 @@ body[data-conn="reconnecting"] #statusText { color: var(--warn); }
 .acct-scroll { overflow-x: auto; }
 .acct-table { min-width: 0; }
 .acct-table tbody tr { cursor: default; }
+.acct-table th button {
+  padding: 0; border: 0; background: none; color: inherit; font: inherit;
+  text-transform: inherit; letter-spacing: inherit; cursor: pointer;
+}
+.acct-table th button:hover, .acct-table th[aria-sort] button { color: var(--text); }
+.acct-table th.num { text-align: right; }
+.acct-table th[aria-sort] button::after { content: " \25BE"; }
+.acct-table th[aria-sort="ascending"] button::after { content: " \25B4"; }
+.acct-links { margin: 0; padding: 0; list-style: none; line-height: 1.7; overflow-wrap: anywhere; }
+.acct-unnamed { color: var(--muted); }
 .acct-raw > summary { cursor: pointer; color: var(--muted); }
 .acct-raw { min-width: 0; }
 .acct-raw > div { overflow-x: auto; }
@@ -1128,14 +1146,18 @@ button.disclosure.sm {
 }
 .composer-body textarea { margin-bottom: 0; }
 
-/* Headers disclosure on the left, request timeout on the right - the timeout
-   only affects Req, so it does not belong on the subject line */
+.composer-mode { display: flex; align-items: center; gap: var(--s3); }
+.composer.is-collapsed .composer-mode .view-toggle { display: none; }
+/* What acts on the payload, right under it */
+.composer-tools { display: flex; align-items: center; justify-content: space-between; margin-top: var(--s2); }
+.composer-tools .disclosure.sm { align-self: center; margin-top: 0; }
+
 .composer-opts {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: var(--s3); margin-top: var(--s2); flex-wrap: wrap;
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s4);
+  margin-top: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--border-soft);
 }
-.composer-opts-group { display: flex; align-items: center; gap: var(--s3); }
-.composer-opts-group .disclosure.sm { align-self: center; margin-top: 0; }
+/* One width, so neither the mode nor "…" moves anything */
+.composer-opts > button { margin-left: auto; min-width: 96px; }
 
 .inline-field {
   display: flex; align-items: center; gap: var(--s1); margin: 0;
@@ -1184,6 +1206,11 @@ button.disclosure.sm {
 
 /* Tighter than the connection popover's check rows - this one sits in a
    cramped pane header, not a dialog */
+.sub-add .disclosure.sm { margin-top: 0; min-width: 0; max-width: 100%; }
+.sub-options { display: flex; flex-direction: column; gap: var(--s1); }
+.sub-options-note { color: var(--accent); white-space: normal; text-align: left; }
+button.log-order { min-width: 104px; }
+.log-pane .pane-head, .log-pane .pane-actions { flex-wrap: wrap; }
 .sub-add-opt { margin: 0; align-items: center; font-size: 0.72rem; }
 .sub-add-opt input { margin: 0; }
 .sub-add-opt.is-disabled { opacity: 0.45; cursor: not-allowed; }
@@ -1652,7 +1679,7 @@ dialog.app-dialog::backdrop { background: rgba(0,0,0,0.65); backdrop-filter: blu
   /* Stacked panes have nothing to drag between, so the splitters go away and
      the grid takes its gutter back as a plain row gap. */
   .panes,
-  .panes-msg, .panes-kv, .panes-stream, .panes-monitor, .panes-services, .panes-problems {
+  .panes-msg, .panes-kv, .panes-stream, .panes-monitor, .panes-monitor.no-servers, .panes-services, .panes-problems {
     grid-template-columns: 1fr;
     gap: var(--s3);
     height: auto;
@@ -1693,11 +1720,10 @@ dialog.app-dialog::backdrop { background: rgba(0,0,0,0.65); backdrop-filter: blu
   .mini-toolbar { flex-wrap: wrap; }
   .mini-toolbar .push-right { margin-left: 0; flex: 1 1 100%; }
 
-  /* Composer: subject gets its own line, Pub/Req split the next one */
+  /* Composer: the subject and the send button each get their own line */
   .composer-row { flex-wrap: wrap; }
   .composer-row #pubSubject { flex: 1 1 100%; }
-  .composer-send { flex: 1 1 100%; }
-  .composer-send button { flex: 1; }
+  .composer-opts > button { flex: 1 1 100%; }
 
   /* Keep the template controls together on one line under the title
      instead of orphaning the delete button on a third row */

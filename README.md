@@ -104,7 +104,8 @@ saved settings stay on the old one. Pick a port once.
   streams and consumers a subject would reach
 - **To composer** — load a logged or stored message back into the composer, with
   its headers, to change it or send it again
-- **Templates** — save subject/payload/header sets, like a Postman collection
+- **Templates** — save subject/payload/header sets, and whether to publish or request,
+  like a Postman collection
 - **Hide system subjects** — subscribing to `>` also picks up every `$JS`,
   `$SYS`, `$KV` and `_INBOX` message, which is rarely what "everything" means.
   The filter runs in the backend, so the traffic never reaches your browser.

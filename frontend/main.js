@@ -142,6 +142,7 @@ const appState = {
   monitorAccountSeq: 0,
   // The :8222 card is open for editing although a source is in use
   monitorHttpEditing: false,
+  monitorSysEditing: false,
   // The server pane's view, and what the map has had to ask for itself:
   // { via, at, leafs, routes, gateways, errors } - see refreshTopologyExtras
   monitorView: "grid",
@@ -1531,14 +1532,15 @@ function hostOf(url) {
 }
 
 /**
- * A source that is set up shows one line - what it is connected to - and the
- * way to stop, instead of the form that set it up. The form took most of the
- * panel's height for the life of the connection while every field in it did
- * nothing.
+ * A source shows one line: what it is connected to and the way to stop, or a
+ * button that opens its form. The Servers pane is there only when a source is
+ * set up that can fill it.
  */
 function renderSourceCards(status) {
   const sys = (status && status.sys) || {};
-  els.monSysForm.hidden = !!sys.configured;
+  if (sys.configured) appState.monitorSysEditing = false;
+  els.monSysForm.hidden = !appState.monitorSysEditing;
+  els.btnMonSysSetup.hidden = !!sys.configured || appState.monitorSysEditing;
   els.monSysSummary.hidden = !sys.configured;
   if (sys.configured) {
     const n = sys.servers || 0;
@@ -1551,11 +1553,17 @@ function renderSourceCards(status) {
   }
 
   const http = (status && status.http) || {};
-  if (!http.configured) appState.monitorHttpEditing = false;
-  const collapsed = !!http.configured && !appState.monitorHttpEditing;
-  els.monHttpForm.hidden = collapsed;
-  els.monHttpSummary.hidden = !collapsed;
-  els.btnMonHttpCancel.hidden = !http.configured;
+  const editing = appState.monitorHttpEditing;
+  els.monHttpForm.hidden = !editing;
+  els.monHttpSummary.hidden = !http.configured || editing;
+  els.btnMonHttpSetup.hidden = !!http.configured || editing;
+
+  const servers = !!(sys.configured || http.configured);
+  els.monPanes.classList.toggle("no-servers", !servers);
+  els.monServersPane.hidden = !servers;
+  els.monServersSplitter.hidden = !servers;
+  els.monSourceHint.hidden = servers;
+
   if (http.configured) {
     const bases = http.bases || [];
     const more = bases.length > 1 ? ` +${bases.length - 1}` : "";
@@ -1571,14 +1579,21 @@ function handleMonHttpEdit() {
   const http = (appState.monitorStatus && appState.monitorStatus.http) || {};
   els.monHttpBases.value = (http.bases || []).join("\n");
   els.monHttpInsecure.checked = !!http.insecure;
-  appState.monitorHttpEditing = true;
-  renderSourceCards(appState.monitorStatus);
-  els.monHttpBases.focus();
+  setMonHttpForm(true);
 }
 
-function handleMonHttpCancel() {
-  appState.monitorHttpEditing = false;
+/** Open or close a source's form, and leave the focus on something still there. */
+function setMonHttpForm(open) {
+  appState.monitorHttpEditing = open;
   renderSourceCards(appState.monitorStatus);
+  const back = els.btnMonHttpSetup.hidden ? els.btnMonHttpEdit : els.btnMonHttpSetup;
+  (open ? els.monHttpBases : back).focus();
+}
+
+function setMonSysForm(open) {
+  appState.monitorSysEditing = open;
+  renderSourceCards(appState.monitorStatus);
+  (open ? els.monSysContext : els.btnMonSysSetup).focus();
 }
 
 function handleMonitorServers(rows) {
@@ -2041,6 +2056,7 @@ async function handleMonSysConnect() {
   els.btnMonSysConnect.disabled = true;
   try {
     applyMonitorStatus(await nats.connectMonitorSys(body));
+    ui.switchSubTab("monitor", "server"); // what was just set up
     handleMonitorServers(await nats.getMonitorServers());
     ui.showToast("System account connected", "success");
   } catch (err) {
@@ -2077,6 +2093,7 @@ async function handleMonHttpSave() {
     // leaves the form open on the text that needs fixing.
     appState.monitorHttpEditing = false;
     applyMonitorStatus(status);
+    if (status.http?.configured) ui.switchSubTab("monitor", "server");
     storage.setMonitorHttp({ bases, insecure: els.monHttpInsecure.checked });
 
     // Fetching varz is also what populates the grid from this source, so a
@@ -2161,7 +2178,10 @@ els.btnMonSysDisconnect.addEventListener("click", handleMonSysDisconnect);
 els.btnMonHttpSave.addEventListener("click", handleMonHttpSave);
 els.btnMonHttpClear.addEventListener("click", handleMonHttpClear);
 els.btnMonHttpEdit.addEventListener("click", handleMonHttpEdit);
-els.btnMonHttpCancel.addEventListener("click", handleMonHttpCancel);
+els.btnMonHttpCancel.addEventListener("click", () => setMonHttpForm(false));
+els.btnMonHttpSetup.addEventListener("click", () => setMonHttpForm(true));
+els.btnMonSysCancel.addEventListener("click", () => setMonSysForm(false));
+els.btnMonSysSetup.addEventListener("click", () => setMonSysForm(true));
 els.btnMonEndpoint.addEventListener("click", () => loadMonitorEndpoint());
 els.monEndpoint.addEventListener("change", () => loadMonitorEndpoint());
 els.monEndpointVia.addEventListener("change", () => loadMonitorEndpoint());
@@ -2274,6 +2294,16 @@ function syncExcludeSystemRow() {
   els.excludeSystemRow.title = usable
     ? ""
     : "Only applies to wildcard subjects like > or *.foo";
+  syncSubOptionsNote();
+}
+
+/** What the closed options would do to the next subscription. */
+function syncSubOptionsNote() {
+  const subj = els.subSubject.value.trim();
+  const notes = [];
+  if (els.subQueue.value.trim()) notes.push("queue group");
+  if (subj && els.excludeSystemChk.checked && nats.canExcludeSystem(subj)) notes.push("system subjects hidden");
+  els.subOptionsNote.textContent = els.subOptions.hidden ? notes.join(", ") : "";
 }
 
 async function handleUnsubscribe(id) {
@@ -2298,10 +2328,20 @@ els.subQueue.addEventListener("keyup", (e) => {
   if (e.key === "Enter") handleSubscribe();
 });
 els.subSubject.addEventListener("input", syncExcludeSystemRow);
+els.subQueue.addEventListener("input", syncSubOptionsNote);
+els.btnSubOptions.addEventListener("click", () => {
+  const open = els.subOptions.hidden;
+  els.subOptions.hidden = !open;
+  els.btnSubOptions.setAttribute("aria-expanded", String(open));
+  els.btnSubOptions.querySelector(".chev").textContent = open ? "▾" : "▸";
+  syncSubOptionsNote();
+  if (open) els.subQueue.focus();
+});
 
 els.excludeSystemChk.checked = storage.getExcludeSystem();
 els.excludeSystemChk.addEventListener("change", () => {
   storage.setExcludeSystem(els.excludeSystemChk.checked);
+  syncSubOptionsNote();
 });
 syncExcludeSystemRow();
 
@@ -2309,9 +2349,26 @@ syncExcludeSystemRow();
 // PUBLISH / REQUEST HANDLERS
 // ============================================================================
 
+/**
+ * Publish or request. Each shows only its own options and button, and
+ * Ctrl+Enter does whichever is chosen.
+ */
+function setSendMode(mode) {
+  const req = mode === "request";
+  els.pubOpts.hidden = req;
+  els.reqOpts.hidden = !req;
+  for (const [btn, on] of [[els.btnModePub, !req], [els.btnModeReq, req]]) {
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", String(on));
+  }
+  els.pubPayload.placeholder = `Payload (Ctrl+Enter to ${req ? "request" : "publish"})`;
+}
+const sendMode = () => (els.reqOpts.hidden ? "publish" : "request");
+
 // A publish that is waiting for a stream. A flag and not btnPub.disabled,
 // which says whether there is a connection.
 let storing = false;
+let requesting = false;
 
 async function handlePublish() {
   if (storing) return;
@@ -2335,17 +2392,17 @@ async function handlePublish() {
           : `Stored in ${ack.stream} as #${ack.seq}`,
         ack.duplicate ? "info" : "success",
       );
-      els.btnPub.textContent = "Pub";
+      els.btnPub.textContent = "Publish";
       return;
     }
 
     await nats.publish(subj, els.pubPayload.value, ui.readHeadersJson(), els.pubReply.value.trim());
 
     els.btnPub.textContent = "✓";
-    setTimeout(() => (els.btnPub.textContent = "Pub"), 1000);
+    setTimeout(() => (els.btnPub.textContent = "Publish"), 1000);
   } catch (err) {
     console.error("Publish error:", err);
-    els.btnPub.textContent = "Pub";
+    els.btnPub.textContent = "Publish";
     ui.showToast(err.message, "error");
   } finally {
     storing = false;
@@ -2366,7 +2423,7 @@ function loadIntoComposer(m) {
   els.pubSubject.value = m.subject;
   els.pubReply.value = "";
   els.pubPayload.value = m.data;
-  els.templateSelect.value = "";
+  selectTemplate("");
   ui.renderHeaderRows(m.headers);
   // Always opened when there are any: one like Nats-Msg-Id changes what
   // sending the message again does
@@ -2377,6 +2434,7 @@ function loadIntoComposer(m) {
 }
 
 async function handleRequest() {
+  if (requesting) return;
   const subj = els.pubSubject.value.trim();
   if (!subj) {
     ui.showToast("Enter a subject", "error");
@@ -2389,6 +2447,7 @@ async function handleRequest() {
   try {
     storage.addSubjectToHistory(subj);
     refreshHistoryUi();
+    requesting = true;
     els.btnReq.disabled = true;
 
     if (!all) {
@@ -2400,8 +2459,7 @@ async function handleRequest() {
     // Replies show as they arrive, but gathering still waits out the whole
     // timeout for slow responders, so the button says it is still listening.
     // Without that, a reply that turns up late looks like it came from
-    // nowhere. Its width is held so the subject box beside it does not jump.
-    els.btnReq.style.minWidth = `${els.btnReq.offsetWidth}px`;
+    // nowhere.
     els.btnReq.textContent = "…";
     const { count, truncated } = await nats.requestAll(
       subj,
@@ -2421,9 +2479,9 @@ async function handleRequest() {
     console.error("Request error:", err);
     ui.showToast(err.message, "error");
   } finally {
+    requesting = false;
     els.btnReq.disabled = false;
-    els.btnReq.textContent = "Req";
-    els.btnReq.style.minWidth = "";
+    els.btnReq.textContent = "Request";
   }
 }
 
@@ -2457,9 +2515,14 @@ els.pubStored.addEventListener("change", () => setPubStored(els.pubStored.checke
 els.btnHeaderToggle.addEventListener("click", handleHeaderToggle);
 els.btnComposerToggle.addEventListener("click", handleComposerToggle);
 
-// Ctrl/Cmd+Enter to publish
+els.btnModePub.addEventListener("click", () => setSendMode("publish"));
+els.btnModeReq.addEventListener("click", () => setSendMode("request"));
+setSendMode("publish");
+
 els.pubPayload.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") handlePublish();
+  if (!(e.ctrlKey || e.metaKey) || e.key !== "Enter") return;
+  if (sendMode() === "request") handleRequest();
+  else handlePublish();
 });
 
 // ============================================================================
@@ -2469,15 +2532,25 @@ els.pubPayload.addEventListener("keydown", (e) => {
 
 function refreshTemplateUi() {
   ui.renderNamedOptions(els.templateSelect, storage.getTemplates(), "-- Templates --");
+  selectTemplate(els.templateSelect.value);
+}
+
+/** Delete is there only when there is one to delete. */
+function selectTemplate(name) {
+  els.templateSelect.value = name;
+  els.btnTemplateDelete.hidden = !els.templateSelect.value;
 }
 
 function handleTemplateChange() {
+  selectTemplate(els.templateSelect.value);
   const template = storage.getTemplate(els.templateSelect.value);
   if (!template) return;
 
   els.pubSubject.value = template.subject || "";
   els.pubReply.value = template.reply || "";
   if (template.reply) setPubStored(false);
+  // One saved before there was a mode leaves it as it is
+  if (template.mode || template.reply) setSendMode(template.mode || "publish");
   els.pubPayload.value = template.payload || "";
   // Templates still store headers as a JSON string; fan it back out into rows
   let headerObj = {};
@@ -2504,22 +2577,19 @@ async function handleTemplateSave() {
 
   storage.saveTemplate({
     name,
+    mode: sendMode(),
     subject: els.pubSubject.value.trim(),
-    reply: els.pubReply.value.trim(),
+    reply: sendMode() === "publish" ? els.pubReply.value.trim() : "",
     payload: els.pubPayload.value,
     headers: ui.readHeadersJson(),
   });
   refreshTemplateUi();
-  els.templateSelect.value = name;
+  selectTemplate(name);
   ui.showToast(`Template '${name}' saved`, "success");
 }
 
 async function handleTemplateDelete() {
   const name = els.templateSelect.value;
-  if (!name) {
-    ui.showToast("Select a template first", "info");
-    return;
-  }
 
   const ok = await dlg.confirmDialog({
     title: "Delete template",
@@ -2531,7 +2601,7 @@ async function handleTemplateDelete() {
 
   storage.deleteTemplate(name);
   refreshTemplateUi();
-  els.templateSelect.value = "";
+  selectTemplate("");
   ui.showToast(`Template '${name}' deleted`, "info");
 }
 
@@ -2556,6 +2626,7 @@ function handleLogReply(reply) {
   els.pubSubject.value = reply;
   els.pubReply.value = "";
   setPubStored(false); // no stream takes an inbox
+  setSendMode("publish");
   if (els.composer.classList.contains("is-collapsed")) handleComposerToggle();
   els.pubPayload.focus();
 }
@@ -4536,6 +4607,7 @@ function handleServiceToComposer() {
   els.pubSubject.value = els.svcReqSubject.value.trim();
   els.pubPayload.value = els.svcReqPayload.value;
   els.reqTimeout.value = els.svcReqTimeout.value;
+  setSendMode("request");
   if (els.composer.classList.contains("is-collapsed")) handleComposerToggle();
   ui.switchTab("msg");
   els.pubSubject.focus();

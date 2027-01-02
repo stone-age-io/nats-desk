@@ -236,17 +236,23 @@
           </div>
           <div class="sub-add">
             <div class="sub-add-row">
-              <input type="text" id="subSubject" list="subHistory" placeholder="subject.&gt;  (Enter to add)"
+              <input type="text" id="subSubject" list="subHistory" placeholder="e.g. orders.&gt;" aria-label="Subject to subscribe to"
                      autocorrect="off" autocapitalize="off" spellcheck="false" data-requires-conn />
               <button id="btnSub" class="accent icon-btn" title="Subscribe" data-requires-conn>+</button>
             </div>
-            <input type="text" id="subQueue" class="sm-input" placeholder="Queue group (optional)"
-                   title="Join a queue group: each message goes to one member of the group, so this window sees only its share"
-                   autocorrect="off" autocapitalize="off" spellcheck="false" data-requires-conn />
-            <label class="check-row sub-add-opt" id="excludeSystemRow">
-              <input type="checkbox" id="excludeSystemChk" checked />
-              <span>Hide system subjects <span class="muted-xs">($JS, $SYS, $KV, _INBOX&#8230;)</span></span>
-            </label>
+            <button id="btnSubOptions" class="disclosure sm" aria-expanded="false" aria-controls="subOptions">
+              <span class="chev" aria-hidden="true">&#9656;</span> Options
+              <span id="subOptionsNote" class="sub-options-note"></span>
+            </button>
+            <div id="subOptions" class="sub-options" hidden>
+              <input type="text" id="subQueue" class="sm-input" placeholder="Queue group (optional)"
+                     title="Join a queue group: each message goes to one member of the group, so this window sees only its share"
+                     autocorrect="off" autocapitalize="off" spellcheck="false" data-requires-conn />
+              <label class="check-row sub-add-opt" id="excludeSystemRow">
+                <input type="checkbox" id="excludeSystemChk" checked />
+                <span>Hide system subjects <span class="muted-xs">($JS, $SYS, $KV, _INBOX&#8230;)</span></span>
+              </label>
+            </div>
           </div>
           <ul id="subList" class="list-scroll"></ul>
         </div>
@@ -258,84 +264,87 @@
 
           <div class="pane composer" id="composer">
             <div class="pane-head">
-              <button id="btnComposerToggle" class="disclosure" aria-expanded="true">
-                <span class="chev" aria-hidden="true">&#9662;</span> Publish / Request
-              </button>
+              <div class="composer-mode">
+                <button id="btnComposerToggle" class="disclosure" aria-expanded="true">
+                  <span class="chev" aria-hidden="true">&#9662;</span> Send
+                </button>
+                <div class="view-toggle" role="group" aria-label="What sending does">
+                  <button id="btnModePub" class="sm-btn active" aria-pressed="true">Publish</button>
+                  <button id="btnModeReq" class="sm-btn" aria-pressed="false">Request</button>
+                </div>
+              </div>
               <div class="pane-actions">
                 <select id="templateSelect" class="sm-select" title="Message templates">
                   <option value="">-- Templates --</option>
                 </select>
                 <button id="btnTemplateSave" class="sm-btn" title="Save subject/payload/headers as a template">Save</button>
-                <button id="btnTemplateDelete" class="sm-btn danger" title="Delete selected template">&#10005;</button>
+                <button id="btnTemplateDelete" class="sm-btn danger" title="Delete selected template" aria-label="Delete selected template" hidden>&#10005;</button>
               </div>
             </div>
 
             <div class="composer-row">
               <input type="text" id="pubSubject" list="subHistory" placeholder="Subject"
                      autocorrect="off" autocapitalize="off" spellcheck="false" />
-              <span class="composer-send">
-                <button id="btnPub" class="primary" data-requires-conn>Pub</button>
-                <button id="btnReq" class="accent" data-requires-conn>Req</button>
-              </span>
+              <button id="btnReceivers" class="sm-btn" data-requires-conn title="Who a message on this subject would reach. Sends nothing.">Who gets this?</button>
             </div>
 
             <div class="composer-body" id="composerBody">
-              <textarea id="pubPayload" placeholder="Payload (Ctrl+Enter to publish)"
+              <textarea id="pubPayload" aria-label="Payload"
                         autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 
-              <div class="composer-opts">
-                <div class="composer-opts-group">
-                  <button id="btnHeaderToggle" class="disclosure sm" aria-expanded="false" aria-controls="headerContainer">
-                    <span class="chev" aria-hidden="true">&#9656;</span> Headers
-                    <span id="headerCount" class="pill-count" hidden>0</span>
-                  </button>
-                  <button id="btnFormatPayload" class="sm-btn" title="Pretty-print the payload as JSON">Format</button>
-                  <button id="btnReceivers" class="sm-btn" data-requires-conn title="Who a message on this subject would reach. Sends nothing.">Who gets this?</button>
-                  <label class="inline-field" title="Pub waits for a JetStream stream to confirm it kept the message, and says where. The stream answers on the reply subject, so Reply-to cannot be used with it.">
-                    <input type="checkbox" id="pubStored" /> Confirm stored
-                  </label>
-                </div>
-                <div class="composer-opts-group">
-                  <label class="inline-field" title="Reply subject sent with Pub. Req always uses its own inbox.">
-                    Reply-to
-                    <input type="text" id="pubReply" list="subHistory" class="sm-input subj" placeholder="(none)"
-                           autocorrect="off" autocapitalize="off" spellcheck="false"
-                           aria-label="Reply subject for Pub" />
-                  </label>
-                  <div class="inline-field">
-                    Req
-                    <select id="reqReplies" class="sm-select" aria-label="Replies a request waits for"
-                            title="First reply: stop at the first answer, as NATS request-reply does.&#10;All replies: wait out the whole timeout and show every answer - for subjects several services answer, like $SRV.PING. A queue group answers once.">
-                      <option value="first">first reply</option>
-                      <option value="all">all replies</option>
-                    </select>
-                    within
-                    <input type="number" id="reqTimeout" value="2000" class="sm-input timeout"
-                           aria-label="Request timeout in milliseconds" /> ms
-                  </div>
-                </div>
+              <div class="composer-tools">
+                <button id="btnHeaderToggle" class="disclosure sm" aria-expanded="false" aria-controls="headerContainer">
+                  <span class="chev" aria-hidden="true">&#9656;</span> Headers
+                  <span id="headerCount" class="pill-count" hidden>0</span>
+                </button>
+                <button id="btnFormatPayload" class="sm-btn" title="Pretty-print the payload as JSON">Format</button>
               </div>
 
               <div id="headerContainer" hidden>
                 <div id="headerRows" class="header-rows"></div>
                 <button id="btnHeaderAdd" class="sm-btn">+ Add header</button>
               </div>
+
+              <!-- Only what the chosen mode uses, beside the button that uses it -->
+              <div id="pubOpts" class="composer-opts">
+                <label class="inline-field" title="Ask whoever gets the message to answer on this subject">
+                  Reply-to
+                  <input type="text" id="pubReply" list="subHistory" class="sm-input subj" placeholder="(none)"
+                         autocorrect="off" autocapitalize="off" spellcheck="false" />
+                </label>
+                <label class="inline-field" title="Wait for a JetStream stream to confirm it kept the message, and say where. The stream answers on the reply subject, so Reply-to cannot be used with it.">
+                  <input type="checkbox" id="pubStored" /> Confirm stored
+                </label>
+                <button id="btnPub" class="primary" data-requires-conn>Publish</button>
+              </div>
+
+              <div id="reqOpts" class="composer-opts" hidden>
+                <div class="inline-field">
+                  Wait for
+                  <select id="reqReplies" class="sm-select" aria-label="Replies a request waits for"
+                          title="First reply: stop at the first answer, as NATS request-reply does.&#10;All replies: wait out the whole timeout and show every answer - for subjects several services answer, like $SRV.PING. A queue group answers once.">
+                    <option value="first">first reply</option>
+                    <option value="all">all replies</option>
+                  </select>
+                  for up to
+                  <input type="number" id="reqTimeout" value="2000" class="sm-input timeout"
+                         aria-label="Request timeout in milliseconds" /> ms
+                </div>
+                <button id="btnReq" class="accent" data-requires-conn>Request</button>
+              </div>
             </div>
           </div>
 
           <div class="pane log-pane">
             <div class="pane-head">
-              <h3>Message Log
-                <button id="btnLogOrder" class="hint" title="Toggle whether new messages arrive at the bottom or the top">
-                  &#8681; newest last
-                </button>
-              </h3>
+              <h3>Message Log</h3>
               <div class="pane-actions">
                 <input type="text" id="logFilter" class="pane-filter inline" placeholder="Filter&#8230;"
                        autocorrect="off" autocapitalize="off" spellcheck="false" />
-                <button id="btnDownloadLogs" class="sm-btn" title="Download logs as JSON">&#8681;</button>
+                <button id="btnLogOrder" class="sm-btn log-order"></button>
                 <button id="btnPause" class="sm-btn fixed-w">Pause</button>
                 <button id="btnClear" class="sm-btn">Clear</button>
+                <button id="btnDownloadLogs" class="sm-btn" title="Download the log as JSON">Export</button>
               </div>
             </div>
             <div class="log-wrap">
@@ -787,7 +796,7 @@
     <!-- MONITOR                                                            -->
     <!-- ================================================================== -->
     <section class="tab-panel" data-tab-panel="monitor" id="panel-monitor" role="tabpanel" hidden>
-      <div class="panes panes-monitor" data-panes="monitor">
+      <div id="monPanes" class="panes panes-monitor no-servers" data-panes="monitor">
 
         <div class="pane pane-list">
           <div class="pane-head">
@@ -800,16 +809,18 @@
                 <span id="srcDataDot" class="source-dot" aria-hidden="true"></span>
                 <strong>Data connection</strong>
               </div>
-              <p class="source-note">
-                Your own account, over the connection this app already has. Nothing to
-                configure - the server imports these endpoints into every account.
-              </p>
+              <p class="source-note">Your own account. Nothing to set up.</p>
             </div>
+
+            <p id="monSourceHint" class="source-note source-hint">
+              To see servers, events and the cluster map, set up one of these.
+            </p>
 
             <div class="source-card">
               <div class="source-head">
                 <span id="srcSysDot" class="source-dot" aria-hidden="true"></span>
                 <strong>System account</strong>
+                <button id="btnMonSysSetup" class="sm-btn" aria-label="Set up the system account">Set up</button>
               </div>
 
               <!-- Once connected the form has done its job; the card shrinks to
@@ -819,7 +830,7 @@
                 <button id="btnMonSysDisconnect" class="sm-btn danger">Disconnect</button>
               </div>
 
-              <div id="monSysForm">
+              <div id="monSysForm" hidden>
                 <p class="source-note">
                   A second connection, in the $SYS account. The only source that reaches a
                   whole cluster in one request and pushes events as they happen.
@@ -842,6 +853,7 @@
 
                 <div class="row-buttons">
                   <button id="btnMonSysConnect" class="sm-btn accent">Connect</button>
+                  <button id="btnMonSysCancel" class="sm-btn">Cancel</button>
                 </div>
               </div>
             </div>
@@ -850,6 +862,7 @@
               <div class="source-head">
                 <span id="srcHttpDot" class="source-dot" aria-hidden="true"></span>
                 <strong>HTTP monitoring</strong>
+                <button id="btnMonHttpSetup" class="sm-btn" aria-label="Set up HTTP monitoring">Set up</button>
               </div>
 
               <div id="monHttpSummary" class="source-summary" hidden>
@@ -858,7 +871,7 @@
                 <button id="btnMonHttpClear" class="sm-btn">Clear</button>
               </div>
 
-              <div id="monHttpForm">
+              <div id="monHttpForm" hidden>
                 <p class="source-note">
                   The <code>:8222</code> endpoints. Needs no NATS credentials - and offers no
                   authentication of its own, so treat anything it returns as readable by
@@ -876,7 +889,7 @@
 
                 <div class="row-buttons">
                   <button id="btnMonHttpSave" class="sm-btn accent">Use</button>
-                  <button id="btnMonHttpCancel" class="sm-btn" hidden>Cancel</button>
+                  <button id="btnMonHttpCancel" class="sm-btn">Cancel</button>
                 </div>
               </div>
             </div>
@@ -887,7 +900,7 @@
         <div class="splitter" data-col="0" role="separator" tabindex="0"
              aria-orientation="vertical" aria-label="Resize Sources pane"></div>
 
-        <div class="pane">
+        <div id="monServersPane" class="pane" hidden>
           <div class="pane-head">
             <h3>Servers <span id="monServerCount" class="accent">(0)</span></h3>
             <div class="pane-actions">
@@ -904,20 +917,29 @@
           <div id="monTopology" class="mon-topology" hidden></div>
         </div>
 
-        <div class="splitter" data-col="1" role="separator" tabindex="0"
-             aria-orientation="vertical" aria-label="Resize Servers pane"></div>
+        <div id="monServersSplitter" class="splitter" data-col="1" role="separator" tabindex="0"
+             aria-orientation="vertical" aria-label="Resize Servers pane" hidden></div>
 
         <div class="pane pane-detail">
           <div class="detail-body">
             <nav class="subtabs" data-subtabs="monitor" role="tablist" aria-label="Monitor detail">
-              <button class="subtab active" data-subtab="server" role="tab" aria-selected="true">Server</button>
+              <button class="subtab active" data-subtab="account" role="tab" aria-selected="true">Account</button>
+              <button class="subtab" data-subtab="server" role="tab" aria-selected="false">Server</button>
               <button class="subtab" data-subtab="events" role="tab" aria-selected="false">
                 Events <span id="monEventCount" class="pill-count">0</span>
               </button>
-              <button class="subtab" data-subtab="account" role="tab" aria-selected="false">Account</button>
             </nav>
 
-            <div class="subtab-panel" data-subtab-panel="server" role="tabpanel">
+            <div class="subtab-panel" data-subtab-panel="account" role="tabpanel">
+              <div class="mini-toolbar">
+                <button id="btnMonAccountLoad" class="sm-btn" title="Ask again">&#10227;</button>
+              </div>
+              <div id="monAccount" class="list-scroll">
+                <div class="empty">What your own account can see about itself</div>
+              </div>
+            </div>
+
+            <div class="subtab-panel" data-subtab-panel="server" role="tabpanel" hidden>
               <div class="mini-toolbar wrap">
                 <select id="monEndpoint" class="sm-select" aria-label="Monitoring endpoint">
                   <option value="varz">varz</option>
@@ -957,14 +979,6 @@
               </div>
             </div>
 
-            <div class="subtab-panel" data-subtab-panel="account" role="tabpanel" hidden>
-              <div class="mini-toolbar">
-                <button id="btnMonAccountLoad" class="sm-btn" title="Ask again">&#10227;</button>
-              </div>
-              <div id="monAccount" class="list-scroll">
-                <div class="empty">What your own account can see about itself</div>
-              </div>
-            </div>
           </div>
         </div>
 
