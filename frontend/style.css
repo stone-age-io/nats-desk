@@ -1164,6 +1164,37 @@ button.disclosure.sm {
   font-size: 0.68rem; font-weight: 400; color: var(--muted-dim);
 }
 #objList .row-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The fixed columns on the right line up at every depth, so counts compare
+   down the whole tree */
+.tree-row {
+  display: flex; align-items: center; gap: var(--s2); padding-right: 10px; min-height: 28px;
+  content-visibility: auto; contain-intrinsic-size: auto 28px; font-size: 0.78rem;
+}
+.tree-row:hover, .tree-row:focus-within { background: var(--border-soft); }
+.tree-name {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px;
+  background: none; border: none; padding: 5px 0; text-align: left;
+  font-family: var(--mono); font-size: inherit; font-weight: 400; color: var(--text);
+}
+button.tree-name:hover { background: none; color: #fff; }
+.tree-chev { width: 14px; flex-shrink: 0; color: var(--muted); }
+.tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-actions { display: none; gap: var(--s1); flex-shrink: 0; }
+.tree-row:hover .tree-actions, .tree-row:focus-within .tree-actions { display: flex; }
+.tree-row:hover .tree-subjects, .tree-row:focus-within .tree-subjects { display: none; }
+.tree-subjects { color: var(--muted); font-size: 0.7rem; white-space: nowrap; }
+.tree-count { width: 76px; text-align: right; font-family: var(--mono); flex-shrink: 0; }
+.tree-bar { width: 80px; height: 6px; flex-shrink: 0; background: var(--border-soft); border-radius: 3px; overflow: hidden; }
+.tree-bar i { display: block; height: 100%; min-width: 1px; background: var(--accent-solid); }
+#subjFind { width: 170px; }
+.tree-more { margin-top: 4px; margin-bottom: 4px; }
+/* No pointer to reveal the buttons, so they are always there, under the name */
+@media (hover: none) {
+  .tree-row { flex-wrap: wrap; row-gap: 0; }
+  .tree-name { flex: 1 1 calc(100% - 100px); }
+  .tree-actions { display: flex; order: 1; padding: 0 0 6px 26px; }
+  .tree-subjects, .tree-bar { display: none; }
+}
 .upload-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2);
   padding: var(--s2) var(--s3); flex-shrink: 0;
@@ -1378,7 +1409,7 @@ dialog.app-dialog {
 dialog.app-dialog.narrow { width: 440px; }
 dialog.app-dialog::backdrop { background: rgba(0,0,0,0.65); backdrop-filter: blur(2px); }
 
-.dialog-form { display: flex; flex-direction: column; max-height: inherit; min-height: 0; }
+.dialog-form { display: flex; flex-direction: column; max-height: inherit; min-height: 0; min-width: 0; }
 
 .dialog-head {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
@@ -1386,9 +1417,16 @@ dialog.app-dialog::backdrop { background: rgba(0,0,0,0.65); backdrop-filter: blu
   border-bottom: 1px solid var(--border-soft);
   flex-shrink: 0;
 }
-.dialog-head h3 { font-size: 0.8rem; color: var(--text); }
+/* A title often ends in a name, which can be long, has no spaces to break at,
+   and is not the same name in capitals */
+.dialog-head h3 {
+  flex: 1; min-width: 0; font-size: 0.85rem; color: var(--text);
+  text-transform: none; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere;
+}
+.dialog-head > :not(h3) { flex-shrink: 0; }
 
 .dialog-body {
+  overflow-wrap: anywhere;
   padding: var(--s4);
   overflow-y: auto;
   min-height: 0;

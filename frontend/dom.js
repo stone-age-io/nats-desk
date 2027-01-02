@@ -286,6 +286,13 @@ export const els = {
   btnStreamViewMsgs: $("btnStreamViewMsgs"),
   btnStreamTail: $("btnStreamTail"),
   btnStreamClearMsgs: $("btnStreamClearMsgs"),
+  subjTabCount: $("subjTabCount"),
+  subjFilter: $("subjFilter"),
+  btnSubjLoad: $("btnSubjLoad"),
+  subjSort: $("subjSort"),
+  subjFind: $("subjFind"),
+  subjSummary: $("subjSummary"),
+  subjTree: $("subjTree"),
   streamMsgFilter: $("streamMsgFilter"),
   streamMsgContainer: $("streamMsgContainer"),
 };

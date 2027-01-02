@@ -117,6 +117,66 @@ func (m *Manager) PurgeStream(ctx context.Context, name string, req jetstream.St
 	return res.Purged, nil
 }
 
+// StreamSubjects is how many messages a stream holds on each subject.
+type StreamSubjects struct {
+	Subjects map[string]uint64 `json:"subjects"`
+	// Total is how many subjects match. The server lists 100,000 at most, in
+	// name order, so it can be more than are here.
+	Total   int    `json:"total"`
+	LastSeq uint64 `json:"last_seq"`
+}
+
+// StreamSubjects counts a stream's messages by subject. It asks for one page
+// and no more, which is why this is not Stream.Info: that fetches every page,
+// and a stream can have millions of subjects.
+func (m *Manager) StreamSubjects(ctx context.Context, name, filter string) (*StreamSubjects, error) {
+	j, err := m.js()
+	if err != nil {
+		return nil, err
+	}
+	nc, err := m.conn()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := j.Stream(ctx, name); err != nil { // also checks the name
+		return nil, streamErr(name, err)
+	}
+	if filter == "" {
+		filter = ">"
+	}
+	body, err := json.Marshal(map[string]string{"subjects_filter": filter})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, subjectsTimeout)
+	defer cancel()
+	msg, err := nc.RequestWithContext(ctx, jetstream.DefaultAPIPrefix+"STREAM.INFO."+name, body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list subjects: %w", err)
+	}
+	var res struct {
+		Error *jetstream.APIError `json:"error"`
+		Total int                 `json:"total"`
+		State struct {
+			LastSeq  uint64            `json:"last_seq"`
+			Subjects map[string]uint64 `json:"subjects"`
+		} `json:"state"`
+	}
+	if err := json.Unmarshal(msg.Data, &res); err != nil {
+		return nil, fmt.Errorf("failed to list subjects: %w", err)
+	}
+	if res.Error != nil {
+		return nil, fmt.Errorf("failed to list subjects: %w", res.Error)
+	}
+	if res.State.Subjects == nil {
+		res.State.Subjects = map[string]uint64{}
+	}
+	return &StreamSubjects{Subjects: res.State.Subjects, Total: res.Total, LastSeq: res.State.LastSeq}, nil
+}
+
+// subjectsTimeout allows for a stream with a great many subjects.
+const subjectsTimeout = 30 * time.Second
+
 // purgeTimeout is longer than the library's 5 seconds because a purge by
 // subject has to look through the messages.
 const purgeTimeout = 30 * time.Second

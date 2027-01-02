@@ -94,6 +94,7 @@ nats-desk/
 │   ├── dist/                   # the built app - committed, see below
 │   ├── api.js                  # replaces the old nats-client.js
 │   ├── main.js ui.js dom.js dialogs.js splitters.js utils.js storage.js
+│   ├── subjecttree.js          # dotted names with counts, as a tree
 │   ├── configform.js           # the form half of the stream, consumer and bucket dialogs
 │   ├── index.html style.css
 │   └── public/                 # manifest.json, icons, sw.js, offline.html
@@ -888,6 +889,22 @@ a `Nats-Msg-Id` sent again makes the stream drop the message as a duplicate.
 count.** Hidden without the count would read as missing. A row shows its size as
 well as its name, so `filterList` matches `data-filter` when a row has one.
 
+**In the subject tree, a count is exactly what its row's pattern selects.**
+`orders.eu.>` does not match `orders.eu`, so a name that is both a subject and a
+branch gets two rows. Purge starts from the row's pattern, so one combined row
+would show a number that Purge does not take. `frontend/subjecttree.js` has the
+model, which touches no DOM, and the drawing. Details:
+
+- Steps with only one way on are joined (`a.b.c.>`, or `a.b.c` when one subject
+  is all there is), but never past a subject that holds messages itself.
+- `StreamSubjects` asks for one page of 100,000 and the page says when there are
+  more. `Stream.Info` in the library fetches every page, and a stream can have
+  millions of subjects.
+- A branch is drawn when it is opened, 200 rows at a time.
+- It is not refreshed on a timer, because the answer can be several MB.
+- It covers streams only. Live traffic would have to be counted in the backend,
+  because the page does not get every message.
+
 **A consumer's strip is placed by its counts, not only its sequences.** Every
 strip runs from the stream's first message to its last, so they compare down
 the list. `consumerProgress` in `utils.js` has the rules. Details:
@@ -977,6 +994,10 @@ nested settings (mirror, sources, placement, republish) out of it. Details:
 **A bucket update replaces the whole config, so `KvStatus` returns all of it.**
 It used to list fields by hand and left out compression, republish and others,
 and changing a description turned compression off.
+
+**A dialog's title wraps and is not in capitals.** It often ends in a name. The
+base `h3` style does neither, and a consumer called after a UUID pushed the
+form out of its own dialog.
 
 **Config endpoints refuse a field they do not know** (`decodeConfig`). A
 misspelt `max_msgs` used to be dropped, and the stream was made unlimited with

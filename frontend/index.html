@@ -557,6 +557,9 @@
               <button class="subtab" data-subtab="consumers" role="tab" aria-selected="false">
                 Consumers <span id="consumerTabCount" class="pill-count">0</span>
               </button>
+              <button class="subtab" data-subtab="subjects" role="tab" aria-selected="false">
+                Subjects <span id="subjTabCount" class="pill-count">0</span>
+              </button>
               <button class="subtab" data-subtab="messages" role="tab" aria-selected="false">Messages</button>
             </nav>
 
@@ -579,6 +582,23 @@
                 <button id="btnLoadConsumers" class="sm-btn">&#10227; Refresh</button>
               </div>
               <div id="consumerList" class="list-scroll"></div>
+            </div>
+
+            <div class="subtab-panel" data-subtab-panel="subjects" role="tabpanel" hidden>
+              <div class="mini-toolbar wrap">
+                <input type="text" id="subjFilter" class="sm-input subj" placeholder="Subject filter (orders.&gt;)"
+                       title="Ask the server for only these subjects. Enter to apply."
+                       autocorrect="off" autocapitalize="off" spellcheck="false" />
+                <button id="btnSubjLoad" class="sm-btn">&#10227; Refresh</button>
+                <select id="subjSort" class="sm-select" aria-label="Order of subjects">
+                  <option value="name">by name</option>
+                  <option value="count">most messages first</option>
+                </select>
+                <input type="text" id="subjFind" class="pane-filter inline push-right" placeholder="Find in subjects&#8230;"
+                       autocorrect="off" autocapitalize="off" spellcheck="false" />
+              </div>
+              <div id="subjSummary" class="muted-xs" role="status"></div>
+              <div id="subjTree" class="list-scroll"></div>
             </div>
 
             <div class="subtab-panel" data-subtab-panel="messages" role="tabpanel" hidden>

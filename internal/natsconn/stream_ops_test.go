@@ -139,6 +139,49 @@ func TestPublishStoredSaysWhatIsKnown(t *testing.T) {
 	}
 }
 
+func TestSubjectCountsAreWhatPurgeTakes(t *testing.T) {
+	m := streamManager(t, "orders")
+	ctx := context.Background()
+	for subject, n := range map[string]int{"orders.eu": 1, "orders.eu.new": 3, "orders.eu.old": 2, "orders.us.new": 1} {
+		for range n {
+			publish(t, m, subject)
+		}
+	}
+
+	all, err := m.StreamSubjects(ctx, "orders", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all.Total != 4 || all.LastSeq != 7 || all.Subjects["orders.eu"] != 1 || all.Subjects["orders.eu.new"] != 3 {
+		t.Errorf("got %+v", all)
+	}
+
+	// A branch does not include the subject it hangs from
+	eu, err := m.StreamSubjects(ctx, "orders", "orders.eu.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed uint64
+	for _, n := range eu.Subjects {
+		listed += n
+	}
+	purged, err := m.PurgeStream(ctx, "orders", jetstream.StreamPurgeRequest{Subject: "orders.eu.>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed != 5 || purged != listed {
+		t.Errorf("listed %d messages, purged %d, want 5 of both", listed, purged)
+	}
+
+	none, err := m.StreamSubjects(ctx, "orders", "nothing.here")
+	if err != nil || none.Subjects == nil || len(none.Subjects) != 0 {
+		t.Errorf("no match gave %+v, %v", none, err)
+	}
+	if _, err := m.StreamSubjects(ctx, "gone", ""); err == nil {
+		t.Error("a stream that does not exist gave no error")
+	}
+}
+
 func TestPauseResumeAndResetConsumer(t *testing.T) {
 	m := streamManager(t, "s")
 	ctx := context.Background()

@@ -149,6 +149,8 @@ saved settings stay on the old one. Pick a port once.
   the common settings (`7d`, `10GB`), and its JSON view has all of them
 - **Consumers:** the same form and JSON views to create and edit, with
   pending/waiting/ack counts, redeliveries and the time of the last delivery
+- **Subject tree:** how many messages a stream holds on each subject and under each
+  branch, with a jump to those messages or a purge of just that branch
 - **Progress strips:** how far each consumer has got through the stream, what it
   is holding unacknowledged and what is still to come, side by side and live. A
   consumer stuck at its limit of unacknowledged messages is marked as stalled

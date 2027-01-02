@@ -18,6 +18,7 @@ import {
   STREAM_FIELDS, CONSUMER_FIELDS, KV_FIELDS, OBJECT_FIELDS, PURGE_FIELDS, PAUSE_FIELDS, RESET_FIELDS,
 } from "./configform.js";
 import * as topology from "./topology.js";
+import { buildTree, renderTree, treeRows } from "./subjecttree.js";
 import { initPaneSplitters } from "./splitters.js";
 
 // ============================================================================
@@ -53,6 +54,10 @@ const ACCOUNT_NOT_CONNECTED = "Connect to NATS to see what your account can see 
 const appState = {
   // Name of the currently selected stream (string) or null
   currentStream: null,
+
+  // The selected stream's subjects as last loaded, and the branches left open
+  subjects: null,
+  subjExpanded: new Set(),
 
   // The last stream list, kept so that showing or hiding the KV and object
   // store streams needs no new request
@@ -336,6 +341,7 @@ function setupSubTabNavigation() {
         handleMonAccountLoad();
       }
       if (nav.dataset.subtabs === "stream" && btn.dataset.subtab === "consumers") loadConsumers();
+      if (nav.dataset.subtabs === "stream" && btn.dataset.subtab === "subjects") loadSubjects();
     });
   });
 }
@@ -3451,6 +3457,7 @@ function showStreamInfo(info) {
   els.streamLastSeq.textContent = state.last_seq;
   els.streamConsumerCount.textContent = state.consumer_count;
   els.consumerTabCount.textContent = state.consumer_count;
+  els.subjTabCount.textContent = (state.num_subjects || 0).toLocaleString();
 
   const kept = appState.streams.findIndex((s) => s.config.name === conf.name);
   if (kept >= 0) appState.streams[kept] = info;
@@ -3461,6 +3468,7 @@ async function selectStreamWrapper(name) {
   stopTailUi();
   const load = ++streamLoadSeq;
   ui.highlightStream(name);
+  if (name !== appState.currentStream) clearSubjects();
   appState.currentStream = name;
 
   els.streamEmptyState.hidden = true;
@@ -3485,6 +3493,7 @@ async function selectStreamWrapper(name) {
 
     // Consumers load automatically - no extra click needed
     handleLoadConsumers();
+    if (subjectsOnScreen()) loadSubjects();
   } catch (e) {
     if (load !== streamLoadSeq || appState.currentStream !== name) return;
     console.error("Stream select error:", e);
@@ -3492,6 +3501,99 @@ async function selectStreamWrapper(name) {
     ui.showToast(`Error loading stream info: ${e.message}`, "error");
   }
 }
+
+// ============================================================================
+// STREAMS - SUBJECTS
+// ============================================================================
+
+// Counts loads, so that only the newest one is shown.
+let subjLoadSeq = 0;
+
+const subjectsOnScreen = () => !els.subjTree.closest(".subtab-panel").hidden;
+
+function clearSubjects() {
+  subjLoadSeq++;
+  appState.subjects = null;
+  appState.subjExpanded.clear();
+  els.subjFilter.value = els.subjFind.value = "";
+  els.subjSummary.textContent = "";
+  els.subjTree.replaceChildren();
+}
+
+async function loadSubjects() {
+  const stream = appState.currentStream;
+  if (!stream) return;
+  const load = ++subjLoadSeq;
+  if (!appState.subjects) ui.setEmpty(els.subjTree, "Loading…");
+  try {
+    const res = await nats.getStreamSubjects(stream, els.subjFilter.value.trim());
+    if (load !== subjLoadSeq) return;
+    const first = !appState.subjects;
+    appState.subjects = { entries: Object.entries(res.subjects), total: res.total, lastSeq: res.last_seq };
+    showSubjects(first);
+  } catch (e) {
+    if (load !== subjLoadSeq) return;
+    console.error("Load subjects error:", e);
+    appState.subjects = null;
+    els.subjSummary.textContent = "";
+    ui.setEmpty(els.subjTree, e.message, true);
+  }
+}
+
+function showSubjects(first = false) {
+  if (!appState.subjects) return;
+  const { entries, total } = appState.subjects;
+  const term = els.subjFind.value.trim().toLowerCase();
+  const found = term ? entries.filter(([s]) => s.toLowerCase().includes(term)) : entries;
+  const root = buildTree(found);
+
+  const some = (n, what) => `${n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
+  els.subjSummary.textContent = `${some(found.length, "subject")} · ${some(root.messages, "message")}` +
+    (total > entries.length
+      ? `. Only the first ${entries.length.toLocaleString()} of ${total.toLocaleString()} subjects are here; use the subject filter to reach the rest.`
+      : "");
+  if (!found.length) {
+    ui.setEmpty(els.subjTree, term || els.subjFilter.value.trim() ? "No subjects match" : "This stream holds no messages");
+    return;
+  }
+  // Most streams have everything under one name, and that alone says nothing
+  if (first && root.kids.size === 1) {
+    for (const row of treeRows(root, "", "name")) if (row.node) appState.subjExpanded.add(row.pattern);
+  }
+  renderTree(els.subjTree, root, {
+    expanded: appState.subjExpanded,
+    sort: els.subjSort.value,
+    openAll: !!term && found.length <= 200,
+  });
+}
+
+els.btnSubjLoad.addEventListener("click", loadSubjects);
+els.subjFilter.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") loadSubjects();
+});
+els.subjSort.addEventListener("change", () => showSubjects());
+let subjFindTimer;
+els.subjFind.addEventListener("input", () => {
+  clearTimeout(subjFindTimer);
+  subjFindTimer = setTimeout(() => showSubjects(), 150);
+});
+els.subjTree.addEventListener("click", (e) => {
+  const action = e.target.closest("button[data-action]")?.dataset.action;
+  if (!action) return;
+  const { pattern } = e.target.closest(".tree-row").dataset;
+  if (action === "purge") {
+    handleStreamPurge(pattern);
+    return;
+  }
+  // The whole stream, not the last 50 messages, which may hold none of these
+  els.msgSubjectFilter.value = pattern;
+  els.msgStartSeq.value = 0;
+  els.msgEndSeq.value = appState.subjects.lastSeq;
+  els.msgSince.value = "";
+  syncMsgStart();
+  ui.switchSubTab("stream", "messages");
+  handleStreamViewMessages();
+});
 
 /** A start time replaces the start sequence, so only one of them is live. */
 function syncMsgStart() {
@@ -3652,7 +3754,8 @@ function describePurge({ filter, seq, keep }) {
   return `ALL ${which}`;
 }
 
-function handleStreamPurge() {
+/** `filter` is the subject to start the form with, when a row asked for it. */
+function handleStreamPurge(filter) {
   if (!appState.currentStream) return;
   const name = appState.currentStream;
 
@@ -3662,7 +3765,7 @@ function handleStreamPurge() {
     saveLabel: "Purge…",
     fields: PURGE_FIELDS,
     formOnly: true,
-    value: {},
+    value: filter ? { filter } : {},
     onSave: async (select) => {
       if (select.seq && select.keep) {
         throw new Error("Use either a sequence or a number to keep, not both.");
@@ -3895,7 +3998,7 @@ els.btnStreamClearMsgs.addEventListener("click", handleStreamClearMessages);
 els.btnLoadConsumers.addEventListener("click", handleLoadConsumers);
 consumerRefreshLoop();
 els.btnConsumerCreate.addEventListener("click", handleConsumerCreate);
-els.btnStreamPurge.addEventListener("click", handleStreamPurge);
+els.btnStreamPurge.addEventListener("click", () => handleStreamPurge());
 els.btnStreamDelete.addEventListener("click", handleStreamDelete);
 els.streamFilter.addEventListener("input", () => ui.filterList(els.streamFilter, els.streamList));
 els.streamBackingChk.checked = storage.getShowBackingStreams();

@@ -21,6 +21,7 @@ func (a *API) registerStreams(route func(string, http.HandlerFunc)) {
 	route("GET /api/streams/{name}", a.streamInfo)
 	route("DELETE /api/streams/{name}", a.deleteStream)
 	route("POST /api/streams/{name}/purge", a.purgeStream)
+	route("GET /api/streams/{name}/subjects", a.streamSubjects)
 	route("GET /api/streams/{name}/messages", a.streamMessages)
 	route("DELETE /api/streams/{name}/messages/{seq}", a.deleteStreamMsg)
 	route("POST /api/streams/{name}/tail", a.startTail)
@@ -59,6 +60,11 @@ func (a *API) streamInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+func (a *API) streamSubjects(w http.ResponseWriter, r *http.Request) {
+	list, err := a.mgr.StreamSubjects(r.Context(), r.PathValue("name"), r.URL.Query().Get("filter"))
+	answer(w, list, err)
 }
 
 func (a *API) createStream(w http.ResponseWriter, r *http.Request) {

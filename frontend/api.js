@@ -739,6 +739,10 @@ export async function getStreamInfo(name) {
   return await get(streamPath(name));
 }
 
+/** Messages per subject: { subjects: {name: count}, total, last_seq }. */
+export const getStreamSubjects = (name, filter) =>
+  get(`${streamPath(name)}/subjects?filter=${encodeURIComponent(filter)}`);
+
 export async function createStream(config) {
   return await post("/api/streams", config);
 }
