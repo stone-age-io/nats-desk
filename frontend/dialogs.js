@@ -243,13 +243,17 @@ export function typeToConfirmDialog({ title, message, phrase, confirmLabel = "De
 // CONTENT DIALOGS
 // ============================================================================
 
-/** Scrollable read-only text block - used for server info. */
-export function infoDialog({ title, text }) {
+/** Read-only: a scrollable block of text, or an element given as `content`. */
+export function infoDialog({ title, text, content }) {
   const { dialog, form, body, foot, finish } = shell(title);
 
-  const pre = document.createElement("pre");
-  pre.textContent = text;
-  body.append(pre);
+  if (content) {
+    body.append(content);
+  } else {
+    const pre = document.createElement("pre");
+    pre.textContent = text;
+    body.append(pre);
+  }
 
   const close = footButton(foot, "Close", { type: "submit" });
   form.addEventListener("submit", (e) => { e.preventDefault(); finish(undefined); });

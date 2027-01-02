@@ -1492,6 +1492,17 @@ dialog.app-dialog::backdrop { background: rgba(0,0,0,0.65); backdrop-filter: blu
 .dialog-message { font-size: 0.88rem; line-height: 1.5; color: var(--text); white-space: pre-wrap; }
 .dialog-hint { font-size: 0.75rem; color: var(--muted); margin-bottom: var(--s2); }
 
+/* Who gets this? */
+.recv { display: flex; flex-direction: column; gap: var(--s2); font-size: 0.82rem; line-height: 1.5; }
+.recv p { margin: 0; }
+.recv h4 { margin: var(--s3) 0 0; font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+.recv-answer { font-size: 0.95rem; }
+.recv-list { list-style: none; margin: 0; padding: 0; }
+.recv-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s2); padding: 5px 0; border-top: 1px solid var(--border-soft); }
+.recv-name { flex: 1 1 160px; min-width: 0; }
+.recv code { font-family: var(--mono); font-size: 0.76rem; background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+.recv-note, .recv-wait { color: var(--muted); font-size: 0.78rem; }
+
 .dialog-body pre {
   background: var(--panel-2);
   border: 1px solid var(--border-soft);

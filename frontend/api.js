@@ -848,6 +848,11 @@ export async function resendStreamMessage(name, seq) {
   return await post(`${streamPath(name)}/messages/${seq}/resend`, {});
 }
 
+/** Who a message on this subject would reach now. Sends nothing. */
+export async function getReceivers(subject) {
+  return await get(`/api/receivers?subject=${encodeURIComponent(subject)}`);
+}
+
 /** Consumers with no delivery limit: [{ stream, consumer, retrying }]. */
 export async function getEndlessConsumers() {
   return await get("/api/problems/endless");

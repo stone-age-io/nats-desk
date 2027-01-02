@@ -100,6 +100,8 @@ saved settings stay on the old one. Pick a port once.
 - **Request/Reply** with a configurable timeout
 - **Confirm stored** — have a publish wait for the JetStream stream that takes
   it, and say where it went: `Stored in ORDERS as #1042`
+- **Who gets this?** — before you send, see which subscribers, queue groups,
+  streams and consumers a subject would reach
 - **To composer** — load a logged or stored message back into the composer, with
   its headers, to change it or send it again
 - **Templates** — save subject/payload/header sets, like a Postman collection

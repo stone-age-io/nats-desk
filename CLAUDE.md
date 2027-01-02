@@ -96,6 +96,7 @@ nats-desk/
 │   ├── main.js ui.js dom.js dialogs.js splitters.js utils.js storage.js
 │   ├── subjecttree.js          # dotted names with counts, as a tree
 │   ├── problems.js             # messages a consumer gave up on
+│   ├── receivers.js            # who a message on a subject would reach
 │   ├── account.js              # JetStream limits, permissions, the account's connections
 │   ├── configform.js           # the form half of the stream, consumer and bucket dialogs
 │   ├── index.html style.css
@@ -888,6 +889,21 @@ length. `PauseConsumer` adds the length to the consumer info's own timestamp.
 Pause needs nats-server 2.11 and reset needs 2.14; an older server does not
 answer at all, so `newerServerErr` turns that silence into a version.
 
+**"Who gets this?" takes one whole subject and sends nothing.** `Receivers` asks
+the data connection for the account's CONNZ, filtered by subject, and for the
+streams that take it and their consumers. Details:
+
+- The CONNZ request crosses a leaf link, because both sides are one account to it.
+  So both sides answer, and a leaf connection's interest repeats subscribers
+  already listed. Clients are listed once and the links are shown apart. The far
+  end also reports what this side wants, and that link is dropped.
+- A refused question and nobody listening look alike, so a part that could not be
+  checked says so, and then the answer never says that nobody gets it.
+- A stream that changes the subject is matched to its consumers by the new one.
+- A stream with interest retention and no consumer for the message drops it, so it
+  is not said to store it.
+- Accounts that import the subject cannot be seen from here, and the dialog says so.
+
 **"Confirm stored" is a choice, not how Pub works.** A plain publish cannot
 know whether a stream kept the message, and waiting for an answer would fail
 on every subject no stream takes. `PublishStored` words each failure by what is
@@ -1305,7 +1321,7 @@ field, object uploads and downloads (abandoned, slow, corrupt, never served as a
 request scatter-gather, dropping a replaced connection's status reports, the
 batching/drop accounting, the context editor's round-trip fidelity, creating
 a context (where its creds land, never overwriting, cleaning up), the
-monitoring rate arithmetic, what an ordinary user is told about its account, folding STATSZ route pools into one link per peer
+monitoring rate arithmetic, who a subject reaches, what an ordinary user is told about its account, folding STATSZ route pools into one link per peer
 (and their rates across a reset), which server a `:8222` answer came from, the
 `natsdesk://` argument parsing, the token
 file's accept/reject rules, and the idle countdown quit-on-close relies on -
@@ -1318,7 +1334,7 @@ tests.
 
 `internal/services` is the exception, and so are `internal/natsconn`'s
 `kv_*_test.go` (all but `kv_test.go`), `object_test.go` (here and in
-`internal/api`), `stream_test.go`, `stream_ops_test.go`, `problems_test.go` and `request_test.go`: they start a real
+`internal/api`), `stream_test.go`, `stream_ops_test.go`, `problems_test.go`, `receivers_test.go` and `request_test.go`: they start a real
 `nats-server` in the test process (loopback, random port; JetStream in a temp dir for the KV
 tests). The KV tests pin down which error a stale revision produces and what
 a tombstone does to a create-only write. The request tests pin down that a

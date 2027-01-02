@@ -139,6 +139,7 @@ export const els = {
   headerCount: $("headerCount"),
   btnHeaderAdd: $("btnHeaderAdd"),
   btnFormatPayload: $("btnFormatPayload"),
+  btnReceivers: $("btnReceivers"),
   reqTimeout: $("reqTimeout"),
   reqReplies: $("reqReplies"),
   btnPub: $("btnPub"),

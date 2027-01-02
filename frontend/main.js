@@ -21,6 +21,7 @@ import * as topology from "./topology.js";
 import { buildTree, renderTree, treeRows } from "./subjecttree.js";
 import * as prob from "./problems.js";
 import { renderAccount } from "./account.js";
+import { drawReceivers } from "./receivers.js";
 import { initPaneSplitters } from "./splitters.js";
 
 // ============================================================================
@@ -2587,6 +2588,26 @@ function formatInto(el) {
 
 els.btnFormatPayload.addEventListener("click", () => formatInto(els.pubPayload));
 els.btnKvFormat.addEventListener("click", () => formatInto(els.kvValueInput));
+
+els.btnReceivers.addEventListener("click", async () => {
+  const subject = els.pubSubject.value.trim();
+  if (!subject) {
+    ui.showToast("Type a subject first", "error");
+    els.pubSubject.focus();
+    return;
+  }
+  // The dialog opens at once and is filled in, as the answer can take a moment
+  const content = document.createElement("div");
+  content.className = "recv-wait";
+  content.textContent = "Asking\u2026";
+  dlg.infoDialog({ title: `Who gets ${subject}?`, content });
+  try {
+    content.replaceWith(drawReceivers(await nats.getReceivers(subject)));
+  } catch (err) {
+    content.className = "dialog-message";
+    content.textContent = err.message;
+  }
+});
 
 // ============================================================================
 // KV STORE - BUCKETS

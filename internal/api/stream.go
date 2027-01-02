@@ -13,6 +13,13 @@ import (
 // window; this only bounds what a hand-edited request can ask for.
 const defaultMsgLimit = 500
 
+// receivers says who a message on a subject would reach. The subject goes in
+// the query, as one with "/" in it does not survive in a path.
+func (a *API) receivers(w http.ResponseWriter, r *http.Request) {
+	out, err := a.mgr.Receivers(r.Context(), r.URL.Query().Get("subject"))
+	answer(w, out, err)
+}
+
 func (a *API) registerStreams(route func(string, http.HandlerFunc)) {
 	route("GET /api/streams", a.streams)
 	route("POST /api/streams", a.createStream)
@@ -25,6 +32,7 @@ func (a *API) registerStreams(route func(string, http.HandlerFunc)) {
 	route("GET /api/streams/{name}/messages/{seq}", a.streamMsg)
 	route("DELETE /api/streams/{name}/messages/{seq}", a.deleteStreamMsg)
 	route("POST /api/streams/{name}/messages/{seq}/resend", a.resendStreamMsg)
+	route("GET /api/receivers", a.receivers)
 	route("GET /api/problems", a.problems)
 	route("GET /api/problems/endless", a.endlessConsumers)
 	route("POST /api/streams/{name}/tail", a.startTail)
