@@ -128,6 +128,7 @@ let kvWatchHandler = null;
 let kvWatchId = null;
 let tail = null; // this window's stream tail, { id, onMsg }
 let droppedHandler = null;
+let problemsHandler = null;
 let backendHandlers = {};
 let channelLost = false; // the socket has dropped and is not back yet
 let retryTimer = null;
@@ -141,6 +142,11 @@ let monitorHandlers = {};
  */
 export function setDroppedHandler(fn) {
   droppedHandler = fn;
+}
+
+/** Called with how many failed messages the connection has seen so far. */
+export function setProblemsHandler(fn) {
+  problemsHandler = fn;
 }
 
 /**
@@ -301,6 +307,9 @@ function dispatch(frame) {
       break;
     case "kv":
       if (kvWatchHandler) kvWatchHandler(frame.changes);
+      break;
+    case "problems":
+      if (problemsHandler) problemsHandler(frame.seen);
       break;
     case "monitor_servers":
       if (monitorHandlers.onServers) monitorHandlers.onServers(frame.servers || []);
@@ -826,6 +835,22 @@ export async function getStreamMessageRange(name, startSeq, endSeq, since, subje
 function toStreamMsg(m) {
   const { value, binary } = decodeValue(m.data);
   return { seq: m.seq, subject: m.subject, data: value, binary, time: m.time, headers: m.headers || null };
+}
+
+/** One message by sequence, or null when the stream no longer has it. */
+export async function getStreamMessage(name, seq) {
+  const m = await get(`${streamPath(name)}/messages/${seq}`);
+  return m && toStreamMsg(m);
+}
+
+/** Publish a stored message again. Returns { stream, seq, dropped }, dropped being the headers left out. */
+export async function resendStreamMessage(name, seq) {
+  return await post(`${streamPath(name)}/messages/${seq}/resend`, {});
+}
+
+/** Messages consumers gave up on. `liveOnly` leaves out those that streams captured. */
+export async function getProblems(liveOnly = false) {
+  return await get(`/api/problems${liveOnly ? "?live=1" : ""}`);
 }
 
 export async function deleteStreamMessage(name, seq) {

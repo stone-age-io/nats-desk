@@ -55,6 +55,9 @@ type client struct {
 	kv      []kvChange
 	kvIndex map[kvKey]int
 
+	// The latest count of failed messages, until it is sent. See ProblemsSeen.
+	problems *uint64
+
 	// Status, stats and drop reports are rare and must not be dropped, so
 	// they bypass the batching path entirely.
 	ctrl chan []byte
@@ -127,6 +130,15 @@ func (c *client) takeKv() []kvChange {
 	out := c.kv
 	c.kv, c.kvIndex = nil, nil
 	return out
+}
+
+// takeProblems swaps out the waiting count, or returns nil.
+func (c *client) takeProblems() *uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.problems
+	c.problems = nil
+	return n
 }
 
 type Hub struct {
@@ -228,6 +240,12 @@ func (h *Hub) writePump(ctx context.Context, c *client) {
 		case <-ticker.C:
 			if changes := c.takeKv(); len(changes) > 0 {
 				b, _ := json.Marshal(map[string]any{"type": "kv", "changes": changes})
+				if !write(b) {
+					return
+				}
+			}
+			if n := c.takeProblems(); n != nil {
+				b, _ := json.Marshal(map[string]any{"type": "problems", "seen": *n})
 				if !write(b) {
 					return
 				}
@@ -348,6 +366,19 @@ func (h *Hub) KvChange(bucket, key, operation string) {
 	defer h.mu.RUnlock()
 	for c := range h.clients {
 		c.queueKv(kvChange{Bucket: bucket, Key: key, Operation: operation})
+	}
+}
+
+// ProblemsSeen pushes only the count, and only the latest one. A consumer that
+// fails everything it is given reports as fast as it reads, and a page that
+// wants the failures asks for them.
+func (h *Hub) ProblemsSeen(total uint64) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		c.mu.Lock()
+		c.problems = &total
+		c.mu.Unlock()
 	}
 }
 

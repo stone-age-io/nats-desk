@@ -34,6 +34,8 @@ type Sink interface {
 	Stats(rttMillis float64)
 	KvChange(bucket, key, operation string)
 	TailMessage(msg TailMsg)
+	// ProblemsSeen is how many failed messages this connection has seen so far
+	ProblemsSeen(total uint64)
 
 	// GatherReply is one reply to a RequestAll, handed on the moment it
 	// arrives. gatherID is the caller's, so the window that asked can pick
@@ -81,6 +83,8 @@ type Manager struct {
 	tails map[string]jetstream.ConsumeContext
 	// Object uploads in progress, so that Disconnect can end them tidily
 	uploads map[*upload]struct{}
+	// Messages consumers gave up on, since this connection was made
+	problems *problemLog
 }
 
 func New(sink Sink) *Manager {
@@ -165,6 +169,13 @@ func (m *Manager) ConnectWith(url string, opts []nats.Option) error {
 	stop := m.stopStats
 	m.mu.Unlock()
 
+	problems := m.watchProblems(nc)
+	m.mu.Lock()
+	if m.nc == nc {
+		m.problems = problems
+	}
+	m.mu.Unlock()
+
 	go m.pollStats(nc, stop)
 	// Deliberately no Status("connected") here: the caller of Connect gets
 	// the answer synchronously, and pushing it as well made the UI toast a
@@ -235,6 +246,7 @@ func (m *Manager) Disconnect() {
 	m.stopStats = nil
 	m.subs = map[uint64]*subscription{}
 	m.jsHandle = nil
+	m.problems = nil
 	m.kvBuckets = map[string]jetstream.KeyValue{}
 	m.mu.Unlock()
 

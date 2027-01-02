@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"strconv"
@@ -23,7 +22,10 @@ func (a *API) registerStreams(route func(string, http.HandlerFunc)) {
 	route("POST /api/streams/{name}/purge", a.purgeStream)
 	route("GET /api/streams/{name}/subjects", a.streamSubjects)
 	route("GET /api/streams/{name}/messages", a.streamMessages)
+	route("GET /api/streams/{name}/messages/{seq}", a.streamMsg)
 	route("DELETE /api/streams/{name}/messages/{seq}", a.deleteStreamMsg)
+	route("POST /api/streams/{name}/messages/{seq}/resend", a.resendStreamMsg)
+	route("GET /api/problems", a.problems)
 	route("POST /api/streams/{name}/tail", a.startTail)
 
 	// By ID, because every window can have a tail of its own, and two of them
@@ -151,13 +153,7 @@ func (a *API) streamMessages(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]map[string]any, 0, len(msgs))
 	for _, m := range msgs {
-		out = append(out, map[string]any{
-			"seq":     m.Seq,
-			"subject": m.Subject,
-			"data":    base64.StdEncoding.EncodeToString(m.Data),
-			"time":    m.Time,
-			"headers": m.Headers,
-		})
+		out = append(out, wireMsg(m))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

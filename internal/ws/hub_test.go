@@ -116,3 +116,18 @@ func TestKvChangesCollapsePerKey(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestProblemCountsCollapseToTheLatest(t *testing.T) {
+	h := NewHub(nil)
+	c := &client{}
+	h.clients[c] = struct{}{}
+	for i := uint64(1); i <= 5000; i++ {
+		h.ProblemsSeen(i)
+	}
+	if n := c.takeProblems(); n == nil || *n != 5000 {
+		t.Fatalf("got %v, want 5000", n)
+	}
+	if c.takeProblems() != nil {
+		t.Error("the count was sent twice")
+	}
+}

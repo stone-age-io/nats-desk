@@ -661,10 +661,29 @@ body[data-conn="reconnecting"] #statusText { color: var(--warn); }
    slack and ellipses - width:100% with max-width:0 is what lets a table cell
    shrink below its content. */
 #svcInstances .mon-table { min-width: 0; }
-#svcInstances td.grow { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#probList td.grow, #svcInstances td.grow { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .svc-census { padding: var(--s2) var(--s3) 0; font-size: 0.7rem; line-height: 1.45; color: var(--muted-dim); }
 .svc-census .bad { color: var(--danger); }
+
+.svc-census .sm-btn { margin: var(--s2) 0; }
+
+.panes-problems {
+  grid-template-columns:
+    clamp(var(--min-col), var(--c0, 240px), calc(100% - var(--gutter) * 2 - var(--c1, 480px) - var(--min-flex)))
+    var(--gutter)
+    clamp(var(--min-col), var(--c1, 480px), calc(100% - var(--gutter) * 2 - var(--c0, 240px) - var(--min-flex)))
+    var(--gutter)
+    minmax(0, 1fr);
+}
+#probList .mon-table { min-width: 0; }
+#probList :is(th, td) { padding-left: 6px; padding-right: 6px; }
+#probList :is(th, td):first-child { padding-left: var(--s3); }
+.prob-explain { padding: var(--s3); font-size: 0.82rem; line-height: 1.5; overflow-wrap: anywhere; }
+.tab-badge {
+  background: rgba(248,81,73,0.2); color: #ff7b72;
+  border-radius: 100px; padding: 1px 6px; font-size: 0.68rem; font-family: var(--mono);
+}
 
 /* A service is a name plus a line about its instances, not a bare name */
 .svc-row { display: flex; flex-direction: column; gap: 2px; }
@@ -1569,12 +1588,14 @@ dialog.app-dialog::backdrop { background: rgba(0,0,0,0.65); backdrop-filter: blu
   /* Stacked panes have nothing to drag between, so the splitters go away and
      the grid takes its gutter back as a plain row gap. */
   .panes,
-  .panes-msg, .panes-kv, .panes-stream, .panes-monitor, .panes-services {
+  .panes-msg, .panes-kv, .panes-stream, .panes-monitor, .panes-services, .panes-problems {
     grid-template-columns: 1fr;
     gap: var(--s3);
     height: auto;
   }
   .splitter { display: none; }
+  /* Or the message picked is hundreds of rows further down */
+  #probList { max-height: 50vh; }
 
   .pane { height: auto; }
   .pane-detail { min-height: 480px; }

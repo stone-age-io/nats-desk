@@ -23,6 +23,7 @@ func (nopSink) Status(string, error)                                {}
 func (nopSink) Stats(float64)                                       {}
 func (nopSink) KvChange(string, string, string)                     {}
 func (nopSink) TailMessage(TailMsg)                                 {}
+func (nopSink) ProblemsSeen(uint64)                                 {}
 func (nopSink) GatherReply(string, string, []byte, nats.Header)     {}
 
 // kvManager connects a Manager to a fresh JetStream server and creates a bucket.

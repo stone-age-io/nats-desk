@@ -19,6 +19,7 @@ import {
 } from "./configform.js";
 import * as topology from "./topology.js";
 import { buildTree, renderTree, treeRows } from "./subjecttree.js";
+import * as prob from "./problems.js";
 import { initPaneSplitters } from "./splitters.js";
 
 // ============================================================================
@@ -187,6 +188,7 @@ function setupDropReporting() {
   let pending = 0;
   let timer = null;
 
+  nats.setProblemsHandler(onProblemsSeen);
   nats.setDroppedHandler((count) => {
     pending += count;
     if (timer) return;
@@ -324,6 +326,7 @@ function setupTabNavigation() {
     if (name === "kv") loadKvBucketsWrapper();
     else if (name === "obj") loadObjBuckets();
     else if (name === "stream") loadStreamsWrapper();
+    else if (name === "problems") loadProblems();
     else if (name === "services") loadServices();
   });
 }
@@ -627,6 +630,7 @@ function resetDataPanels() {
   els.streamEmptyState.hidden = false;
 
   resetServicesUi("Not connected");
+  resetProblems();
 
   // The account view describes the connection that just went away.
   ui.setEmpty(els.monAccount, ACCOUNT_NOT_CONNECTED);
@@ -744,6 +748,8 @@ async function showConnected(url, state = "connected") {
   else if (tab === "obj") loadObjBuckets();
   else if (tab === "stream") loadStreamsWrapper();
   else if (tab === "services") loadServices();
+  if (tab === "problems") loadProblems();
+  else countProblems();
 }
 
 /**
@@ -3362,6 +3368,10 @@ for (const type of ["dragover", "drop", "dragleave"]) {
 // ============================================================================
 
 function handleStreamCreate() {
+  openStreamCreate();
+}
+
+function openStreamCreate(preset = {}, onCreated = loadStreamsWrapper) {
   dlg.jsonDialog({
     title: "Create stream",
     saveLabel: "Create",
@@ -3378,11 +3388,12 @@ function handleStreamCreate() {
       discard: "old",
       storage: "file",
       num_replicas: 1,
+      ...preset,
     },
     onSave: async (config) => {
       await nats.createStream(config);
       ui.showToast(`Stream ${config.name} created`, "success");
-      loadStreamsWrapper();
+      onCreated();
     },
   });
 }
@@ -4014,6 +4025,215 @@ els.streamMsgContainer.addEventListener("click", (e) => {
 els.streamMsgFilter.addEventListener("input", () =>
   ui.filterList(els.streamMsgFilter, els.streamMsgContainer, ".stream-msg-entry")
 );
+
+// ============================================================================
+// PROBLEM MESSAGES
+// ============================================================================
+
+// The failures on screen. `seen` is the connection's running count, and
+// `looked` what it was when the tab was last showing it.
+const problems = { data: null, all: [], group: "", selected: null, msg: null, seen: 0, looked: 0, sent: new Map() };
+
+// Counts loads, so that an answer something newer has overtaken is dropped.
+let probLoadSeq = 0;
+let probMsgSeq = 0;
+let probTimer = null;
+
+const problemsOnScreen = () => ui.getActiveTab() === "problems" && !document.hidden;
+
+function showProblemBadge() {
+  if (problemsOnScreen()) problems.looked = problems.seen;
+  const fresh = problems.seen - problems.looked;
+  els.probBadge.hidden = fresh <= 0;
+  els.probBadge.textContent = fresh > 999 ? "999+" : fresh;
+  els.probBadge.title = "Failed since you last looked";
+}
+
+function resetProblems() {
+  probLoadSeq++;
+  probMsgSeq++;
+  clearTimeout(probTimer);
+  probTimer = null;
+  Object.assign(problems, { data: null, all: [], group: "", selected: null, msg: null, seen: 0, looked: 0 });
+  problems.sent.clear();
+  els.probSources.replaceChildren();
+  els.probGroups.replaceChildren();
+  els.probListLabel.textContent = "All consumers";
+  ui.setEmpty(els.probList, "Not connected");
+  els.probDetailView.hidden = true;
+  els.probEmptyState.hidden = false;
+  showProblemBadge();
+}
+
+/** How many have failed already, for the badge, without opening the tab. */
+async function countProblems() {
+  const load = probLoadSeq;
+  try {
+    const { seen } = await nats.getProblems(true);
+    if (load === probLoadSeq) onProblemsSeen(seen);
+  } catch { /* the tab itself says what is wrong */ }
+}
+
+/** A consumer that fails everything reports constantly, so look once a second at most. */
+function onProblemsSeen(seen) {
+  problems.seen = Math.max(problems.seen, seen);
+  showProblemBadge();
+  if (!problemsOnScreen() || !problems.data || probTimer) return;
+  probTimer = setTimeout(() => {
+    probTimer = null;
+    if (problemsOnScreen()) loadProblems({ liveOnly: true });
+  }, 1000);
+}
+
+async function loadProblems({ liveOnly = false } = {}) {
+  // A live look must not overtake a full one that is still out
+  const load = liveOnly ? probLoadSeq : ++probLoadSeq;
+  if (!problems.data) ui.setEmpty(els.probList, "Loading…");
+  try {
+    const data = await nats.getProblems(liveOnly);
+    if (load !== probLoadSeq) return;
+    if (liveOnly) {
+      if (!problems.data || data.seen < problems.data.seen) return;
+      // What dropped off the live list stays, if it was on screen already
+      problems.all = prob.mergeProblems(problems.all, [{ problems: data.live }]).slice(0, 1000);
+      problems.data = { ...problems.data, ...data };
+    } else {
+      problems.data = data;
+      problems.all = prob.mergeProblems(data.live, data.stores);
+    }
+    problems.seen = Math.max(problems.seen, data.seen);
+    showProblemBadge();
+    showProblems();
+  } catch (e) {
+    if (load !== probLoadSeq) return;
+    console.error("Problems error:", e);
+    if (!problems.data) ui.setEmpty(els.probList, e.message, true);
+    ui.showToast(e.message, "error");
+  }
+}
+
+function showProblems() {
+  const groups = prob.groupProblems(problems.all);
+  const group = groups.find((g) => g.key === problems.group);
+  if (!group) problems.group = "";
+
+  prob.renderSources(els.probSources, problems.data, keepProblems);
+  prob.renderGroups(els.probGroups, groups, problems.all.length, problems.group, (key) => {
+    problems.group = key;
+    showProblems();
+  });
+  els.probListLabel.textContent = group ? group.consumer : "All consumers";
+
+  const rows = group ? problems.all.filter((p) => prob.consumerKey(p) === group.key) : problems.all;
+  if (!rows.length) {
+    ui.setEmpty(els.probList, problems.data.watch_err ? "None found" : "No consumer has given up on a message");
+    return;
+  }
+  prob.renderProblemRows(els.probList, rows, {
+    selected: problems.selected?.id, oneConsumer: !!group, sent: problems.sent,
+  }, showProblem);
+}
+
+/** Store the reports from now on. What has been lost already stays lost. */
+function keepProblems(subjects) {
+  openStreamCreate({
+    name: subjects.length > 1 ? "FAILED_MESSAGES" : "FAILED_MESSAGES_2",
+    subjects,
+    max_age: 30 * 24 * 3600 * 1e9,
+    max_bytes: 64 * 1024 * 1024,
+  }, loadProblems);
+}
+
+async function showProblem(p) {
+  const load = ++probMsgSeq;
+  problems.selected = p;
+  problems.msg = null;
+  els.btnProbResend.disabled = true;
+  els.probList.querySelectorAll("tbody tr").forEach((tr) => tr.classList.toggle("active", tr.dataset.id === p.id));
+  els.probTitle.textContent = `${p.stream} #${p.seq}`;
+  els.probWhen.textContent = `${prob.KINDS[p.kind].label} ${new Date(p.time).toLocaleString()}`;
+  els.probExplain.textContent = prob.explain(p);
+  els.probEmptyState.hidden = true;
+  els.probDetailView.hidden = false;
+
+  // A sequence number means another message in another domain's stream
+  const elsewhere = (p.domain || "") !== (problems.data.domain || "") && p.domain;
+  els.btnProbConsumer.hidden = els.btnProbResend.hidden = !!elsewhere;
+  if (elsewhere) {
+    ui.setEmpty(els.probMessage, `The message is in the JetStream domain '${p.domain}'. Connect to that domain to see it.`);
+    return;
+  }
+
+  ui.setEmpty(els.probMessage, "Loading…");
+  try {
+    const m = await nats.getStreamMessage(p.stream, p.seq);
+    if (load !== probMsgSeq) return;
+    if (!m) {
+      ui.setEmpty(els.probMessage, "The stream no longer has this message. It was deleted, or reached one of the stream's limits.");
+      return;
+    }
+    // Stored after it failed: the stream was deleted and made again since
+    if (new Date(m.time) > new Date(p.time)) {
+      ui.setEmpty(els.probMessage, "This message is gone. The stream was created again since, and now has another message at this number.");
+      return;
+    }
+    problems.msg = m;
+    els.btnProbResend.disabled = false;
+    els.probMessage.replaceChildren(ui.createStreamMsgDiv(m, { canDelete: false }));
+  } catch (e) {
+    if (load !== probMsgSeq) return;
+    ui.setEmpty(els.probMessage, e.message, true);
+  }
+}
+
+async function handleProblemResend() {
+  const { selected: p, msg: m } = problems;
+  if (!p || !m) return;
+  const before = problems.sent.get(p.id);
+  const dropped = Object.keys(m.headers || {}).filter((h) => /^nats-/i.test(h));
+  const ok = await dlg.confirmDialog({
+    title: "Send again",
+    message: `Publish this message again on '${m.subject}'?\n\n` +
+      `It is stored as a new message, and every consumer of that subject gets it, not only ${p.consumer}. ` +
+      "The original stays where it is." +
+      (dropped.length ? `\n\nLeft out, because they applied to the first publish: ${dropped.join(", ")}.` : "") +
+      (before ? `\n\nYou have already sent it again, as #${before}.` : ""),
+    confirmLabel: "Send again",
+  });
+  if (!ok) return;
+  els.btnProbResend.disabled = true;
+  try {
+    const r = await nats.resendStreamMessage(p.stream, p.seq);
+    problems.sent.set(p.id, r.seq);
+    ui.showToast(`Stored in ${r.stream} as #${r.seq}`, "success");
+    if (problems.data) showProblems();
+  } catch (e) {
+    console.error("Resend error:", e);
+    ui.showToast(e.message, "error");
+  } finally {
+    els.btnProbResend.disabled = !problems.msg;
+  }
+}
+
+async function showProblemConsumer() {
+  const p = problems.selected;
+  if (!p) return;
+  ui.switchTab("stream");
+  storage.setLastTab("stream");
+  ui.switchSubTab("stream", "consumers");
+  await loadStreamsWrapper();
+  await selectStreamWrapper(p.stream);
+}
+
+els.btnProbRefresh.addEventListener("click", () => loadProblems());
+els.btnProbResend.addEventListener("click", handleProblemResend);
+els.btnProbConsumer.addEventListener("click", showProblemConsumer);
+els.probMessage.addEventListener("click", (e) => {
+  if (e.target.closest(".to-composer")) loadIntoComposer(ui.messageFor(e.target));
+});
+document.addEventListener("visibilitychange", () => {
+  if (problemsOnScreen() && nats.isConnected()) loadProblems({ liveOnly: !!problems.data });
+});
 
 // ============================================================================
 // SERVICE HANDLERS

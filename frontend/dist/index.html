@@ -20,8 +20,8 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json"/>
-  <script type="module" crossorigin src="/assets/index-B91XOx8W.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-BM_VbIz4.css">
+  <script type="module" crossorigin src="/assets/index-Dkr1N-lj.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-DUvgChxi.css">
 </head>
 <body data-conn="disconnected">
 
@@ -218,6 +218,7 @@
     <button class="tab" data-tab="kv" role="tab" aria-selected="false" aria-controls="panel-kv">KV Store</button>
     <button class="tab" data-tab="obj" role="tab" aria-selected="false" aria-controls="panel-obj">Objects</button>
     <button class="tab" data-tab="stream" role="tab" aria-selected="false" aria-controls="panel-stream">Streams</button>
+    <button class="tab" data-tab="problems" role="tab" aria-selected="false" aria-controls="panel-problems">Problems <span id="probBadge" class="tab-badge" hidden></span></button>
     <button class="tab" data-tab="services" role="tab" aria-selected="false" aria-controls="panel-services">Services</button>
     <button class="tab" data-tab="monitor" role="tab" aria-selected="false" aria-controls="panel-monitor">Monitor</button>
   </nav>
@@ -639,6 +640,51 @@
       Three panes, narrowing left to right: every service, the running copies
       of one, and the endpoints of one copy.
     -->
+    <section class="tab-panel" data-tab-panel="problems" id="panel-problems" role="tabpanel" hidden>
+      <div class="panes panes-problems" data-panes="problems">
+
+        <div class="pane pane-list">
+          <div class="pane-head">
+            <h3>Problem messages</h3>
+            <div class="pane-actions">
+              <button id="btnProbRefresh" class="sm-btn" title="Look again, in the streams too" data-requires-conn>&#10227;</button>
+            </div>
+          </div>
+          <div id="probSources" class="svc-census"></div>
+          <div id="probGroups" class="list-scroll"></div>
+        </div>
+
+        <div class="splitter" data-col="0" role="separator" tabindex="0"
+             aria-orientation="vertical" aria-label="Resize Consumers pane"></div>
+
+        <div class="pane">
+          <div class="pane-head"><h3 id="probListLabel" class="as-typed">All consumers</h3></div>
+          <div id="probList" class="list-scroll mon-scroll"><div class="empty">Not connected</div></div>
+        </div>
+
+        <div class="splitter" data-col="1" role="separator" tabindex="0"
+             aria-orientation="vertical" aria-label="Resize Messages pane"></div>
+
+        <div class="pane pane-detail">
+          <div id="probEmptyState" class="empty empty-fill">Select a message to see what was in it</div>
+          <div id="probDetailView" class="detail-body" hidden>
+            <div class="pane-head detail-head">
+              <div class="detail-title">
+                <h2 id="probTitle"></h2>
+                <span id="probWhen" class="muted-xs"></span>
+              </div>
+              <div class="pane-actions">
+                <button id="btnProbConsumer" class="sm-btn" title="Open this consumer in Streams" data-requires-conn>Show consumer</button>
+                <button id="btnProbResend" class="sm-btn" title="Publish this message again, as a new one" data-requires-conn disabled>Send again&#8230;</button>
+              </div>
+            </div>
+            <div id="probExplain" class="prob-explain"></div>
+            <div id="probMessage" class="list-scroll"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="tab-panel" data-tab-panel="services" id="panel-services" role="tabpanel" hidden>
       <div class="panes panes-services" data-panes="services">
 

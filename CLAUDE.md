@@ -95,6 +95,7 @@ nats-desk/
 │   ├── api.js                  # replaces the old nats-client.js
 │   ├── main.js ui.js dom.js dialogs.js splitters.js utils.js storage.js
 │   ├── subjecttree.js          # dotted names with counts, as a tree
+│   ├── problems.js             # messages a consumer gave up on
 │   ├── configform.js           # the form half of the stream, consumer and bucket dialogs
 │   ├── index.html style.css
 │   └── public/                 # manifest.json, icons, sw.js, offline.html
@@ -905,6 +906,34 @@ model, which touches no DOM, and the drawing. Details:
 - It covers streams only. Live traffic would have to be counted in the backend,
   because the page does not get every message.
 
+**The Problems tab lists what consumers gave up on, from two places.** The
+server publishes an advisory when a message runs out of deliveries or is
+terminated, and keeps neither. So the backend listens from the moment it
+connects (`problemLog`, the newest 500), and reads any stream that captures
+the advisories, such as the usual `DLQ_ADVISORIES`. The advisory ID merges the
+two. Details:
+
+- A nak is left out. It asks for a retry, which is not a failure.
+- The log is in the backend because an advisory is sent once. One that came
+  while a window was closed or reloading would be lost to the page.
+- Only a running count is pushed, and only the latest one (`ProblemsSeen`). A
+  consumer that fails everything reports as fast as it reads. The page asks for
+  the list, once a second at most.
+- The server refuses two streams that capture the same advisory. So "Keep
+  them…" asks only for the kinds nothing captures, and a stream that takes some
+  consumers' only is called partial. It opens the create dialog and makes
+  nothing by itself.
+- The advisory holds a sequence number, not the message. A message stored
+  *after* it failed means the stream was made again, and is not shown. One in
+  another JetStream domain is not looked up, because the number would find
+  another message.
+- "Send again" runs in the backend, because the page has only a preview of a
+  binary payload. It leaves out every `Nats-` header: with `Nats-Msg-Id` the
+  stream would drop the copy as a duplicate. The dialog says that every consumer
+  of the subject gets it, not only the one that failed.
+- We do not copy failed messages into a dead-letter stream. That needs
+  something that is always running, and this app is not.
+
 **A consumer's strip is placed by its counts, not only its sequences.** Every
 strip runs from the stream's first message to its last, so they compare down
 the list. `consumerProgress` in `utils.js` has the rules. Details:
@@ -1238,7 +1267,8 @@ not provide. Use `make test-race` where a toolchain exists.
 Coverage is currently thin and concentrated on the logic that is easy to get
 silently wrong: the subject filter rules, the KV operation mapping, KV write conflicts,
 purging only what was selected, what a publish that was not confirmed says,
-where a consumer reset lands, key changes never being dropped on the way to the browser, one window's
+where a consumer reset lands, key changes never being dropped on the way to the browser, which failures count as
+problems and finding the newest stored ones, sending a message again, one window's
 bucket never redirecting another's writes or ending its watch, the same for
 stream tails, a message fetch not waiting for messages that do not exist, our
 stream consumers not outliving their use,
@@ -1260,7 +1290,7 @@ tests.
 
 `internal/services` is the exception, and so are `internal/natsconn`'s
 `kv_*_test.go` (all but `kv_test.go`), `object_test.go` (here and in
-`internal/api`), `stream_test.go`, `stream_ops_test.go` and `request_test.go`: they start a real
+`internal/api`), `stream_test.go`, `stream_ops_test.go`, `problems_test.go` and `request_test.go`: they start a real
 `nats-server` in the test process (loopback, random port; JetStream in a temp dir for the KV
 tests). The KV tests pin down which error a stale revision produces and what
 a tombstone does to a create-only write. The request tests pin down that a

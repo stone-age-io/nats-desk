@@ -88,6 +88,7 @@ export function initializeEventDelegation() {
 
   els.messages.addEventListener("click", onCopyClick);
   els.streamMsgContainer.addEventListener("click", onCopyClick);
+  els.probMessage.addEventListener("click", onCopyClick);
   els.svcReply.addEventListener("click", onCopyClick);
 }
 
@@ -814,7 +815,7 @@ const toComposerButton = () =>
   actionButton("To composer", "Load this message into the composer, to change or send again", "msg-action to-composer", {});
 
 /** Build one stream message entry. Shared by range loading and live tail. */
-function createStreamMsgDiv(m) {
+export function createStreamMsgDiv(m, { canDelete = true } = {}) {
   const div = document.createElement("div");
   div.className = "stream-msg-entry";
   entryMessages.set(div, m);
@@ -831,7 +832,7 @@ function createStreamMsgDiv(m) {
   const actions = document.createElement("span");
   actions.className = "msg-actions push-right";
   if (!m.binary) actions.append(toComposerButton());
-  actions.append(actionButton("Delete", "Delete this message from the stream", "msg-action delete-msg", {}));
+  if (canDelete) actions.append(actionButton("Delete", "Delete this message from the stream", "msg-action delete-msg", {}));
   head.append(seq, actions, when);
 
   const subject = document.createElement("div");
