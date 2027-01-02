@@ -138,6 +138,9 @@ saved settings stay on the old one. Pick a port once.
   the common settings (`7d`, `10GB`), and its JSON view has all of them
 - **Consumers:** the same form and JSON views to create and edit, with
   pending/waiting/ack counts, redeliveries and the time of the last delivery
+- **Progress strips:** how far each consumer has got through the stream, what it
+  is holding unacknowledged and what is still to come, side by side and live. A
+  consumer stuck at its limit of unacknowledged messages is marked as stalled
 - **Pause, resume and reset** a consumer. Pausing needs nats-server 2.11 or
   later, and resetting 2.14
 - **Purge** everything, one subject, everything before a sequence, or all but

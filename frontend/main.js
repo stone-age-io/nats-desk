@@ -37,6 +37,7 @@ const DEFAULT_RPC_TIMEOUT_MS = 2000;
 // How often the map re-asks for what no heartbeat carries: leaf nodes over
 // $SYS, and everything over :8222. Only while the map is on screen.
 const TOPOLOGY_REFRESH_MS = 30000;
+const CONSUMER_REFRESH_MS = 3000;
 
 // Monitor wording, shared by more than one code path
 const VIA_LABELS = { sys: "via $SYS", http: "via :8222" };
@@ -326,6 +327,7 @@ function setupSubTabNavigation() {
       if (nav.dataset.subtabs === "monitor" && btn.dataset.subtab === "account") {
         handleMonAccountLoad();
       }
+      if (nav.dataset.subtabs === "stream" && btn.dataset.subtab === "consumers") loadConsumers();
     });
   });
 }
@@ -3311,25 +3313,53 @@ function handleStreamClearMessages() {
   els.streamMsgFilter.value = "";
 }
 
-async function handleLoadConsumers() {
-  if (!appState.currentStream) return;
-  const stream = appState.currentStream;
+// Counts consumer loads, so that only the newest one is shown.
+let consumerLoadSeq = 0;
 
-  els.btnLoadConsumers.disabled = true;
-  ui.setEmpty(els.consumerList, "Loading…");
+/** `quiet` is the timer asking, which should not raise a toast every time. */
+async function loadConsumers({ quiet = false } = {}) {
+  const stream = appState.currentStream;
+  if (!stream) return;
+  const load = ++consumerLoadSeq;
+  const stale = () => load !== consumerLoadSeq || appState.currentStream !== stream;
 
   try {
-    const consumers = await nats.getConsumers(stream);
-    if (appState.currentStream !== stream) return;
-    ui.renderStreamConsumers(consumers);
+    // Together, because the strips place one against the other
+    const [info, consumers] = await Promise.all([nats.getStreamInfo(stream), nats.getConsumers(stream)]);
+    if (stale()) return;
+    showStreamInfo(info);
+    ui.renderStreamConsumers(consumers, info.state);
   } catch (e) {
-    if (appState.currentStream !== stream) return;
+    if (stale()) return;
     console.error("Load consumers error:", e);
     ui.setEmpty(els.consumerList, e.message, true);
-    ui.showToast(e.message, "error");
+    if (!quiet) ui.showToast(e.message, "error");
+  }
+}
+
+async function handleLoadConsumers() {
+  els.btnLoadConsumers.disabled = true;
+  try {
+    await loadConsumers();
   } finally {
     els.btnLoadConsumers.disabled = false;
   }
+}
+
+const consumersOnScreen = () =>
+  nats.isConnected() && appState.currentStream && !document.hidden && !els.streamDetailView.hidden &&
+  ui.getActiveTab() === "stream" && !els.consumerList.closest(".subtab-panel").hidden;
+
+/**
+ * Keep the strips moving while someone can see them. The next ask waits for
+ * this one, and for ten times as long as it took, so a slow server or a
+ * stream with thousands of consumers is asked less often.
+ */
+async function consumerRefreshLoop() {
+  const start = performance.now();
+  if (consumersOnScreen()) await loadConsumers({ quiet: true });
+  const took = performance.now() - start;
+  setTimeout(consumerRefreshLoop, Math.max(CONSUMER_REFRESH_MS, took * 10));
 }
 
 /** What a purge request would remove, in words, for the confirmation. */
@@ -3581,6 +3611,7 @@ els.btnStreamViewMsgs.addEventListener("click", handleStreamViewMessages);
 els.btnStreamTail.addEventListener("click", handleStreamTailToggle);
 els.btnStreamClearMsgs.addEventListener("click", handleStreamClearMessages);
 els.btnLoadConsumers.addEventListener("click", handleLoadConsumers);
+consumerRefreshLoop();
 els.btnConsumerCreate.addEventListener("click", handleConsumerCreate);
 els.btnStreamPurge.addEventListener("click", handleStreamPurge);
 els.btnStreamDelete.addEventListener("click", handleStreamDelete);

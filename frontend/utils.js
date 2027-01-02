@@ -201,6 +201,41 @@ export function formatAge(ms) {
 }
 
 // ============================================================================
+// CONSUMERS
+// ============================================================================
+
+/**
+ * Where a consumer has got to in its stream, as stream sequences: it has
+ * acknowledged everything up to `acked`, been given everything up to
+ * `position`, and the stream holds `first` to `last`. Null when the stream is
+ * empty.
+ *
+ * The counts decide, not the sequences. A consumer that filters by subject
+ * stays at the last message it matched, so with 100 others after it, its
+ * sequence says it is behind when its pending count, rightly, says it is not.
+ */
+export function consumerProgress(c, state) {
+  if (!state || !state.messages) return null;
+  const first = state.first_seq;
+  // The two answers are not from the same instant, so it can be ahead
+  const last = Math.max(state.last_seq, c.delivered?.stream_seq || 0);
+  const within = (seq) => Math.min(last, Math.max(first - 1, seq || 0));
+
+  const position = c.num_pending ? within(c.delivered?.stream_seq) : last;
+  const acked = c.num_ack_pending ? Math.min(position, within(c.ack_floor?.stream_seq)) : position;
+  return { first, last, acked, position };
+}
+
+/**
+ * Whether a consumer has messages to deliver and may not, because it has
+ * reached its limit of unacknowledged ones. It looks idle and is stuck.
+ */
+export function consumerStalled(c) {
+  const max = c.config.max_ack_pending || 0;
+  return max > 0 && c.num_pending > 0 && c.num_ack_pending >= max;
+}
+
+// ============================================================================
 // MICRO SERVICES
 // ============================================================================
 // The census passes each instance's INFO and STATS replies through as the

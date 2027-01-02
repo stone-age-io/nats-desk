@@ -463,93 +463,182 @@ function actionButton(text, title, className, data) {
   return b;
 }
 
-export function renderStreamConsumers(consumers) {
+/** The states a strip shows, in order along it. Also its legend. */
+const PROGRESS_PARTS = [
+  ["acked", "acknowledged"],
+  ["in-flight", "waiting for an ack"],
+  ["to-come", "not delivered"],
+];
+
+/**
+ * A stream's consumers, each with a strip showing how far along it has got.
+ * Every strip runs from the stream's first message to its last, so they can
+ * be compared down the list.
+ *
+ * Rows are updated in place rather than rebuilt: this runs every few seconds,
+ * and replacing a row under the pointer would lose the click on its buttons.
+ */
+export function renderStreamConsumers(consumers, state) {
   els.consumerTabCount.textContent = consumers.length;
 
   if (consumers.length === 0) {
     setEmpty(els.consumerList, "No consumers on this stream");
     return;
   }
+  clearEmpty(els.consumerList);
 
-  els.consumerList.replaceChildren();
-  consumers.forEach((c) => {
-    const row = document.createElement("div");
-    row.className = "consumer-row";
+  const old = new Map([...els.consumerList.querySelectorAll(".consumer-row")].map((r) => [r.dataset.name, r]));
+  const scale = els.consumerList.querySelector(".consumer-scale") || createConsumerScale();
+  const ends = scale.querySelectorAll(".scale-end");
+  ends[0].textContent = state.messages ? `#${state.first_seq.toLocaleString()}` : "";
+  ends[1].textContent = state.messages ? `#${state.last_seq.toLocaleString()}` : "The stream is empty";
 
-    const isDurable = !!c.config.durable_name;
-    const name = document.createElement("div");
-    name.className = `consumer-name ${isDurable ? "durable" : "ephemeral"}`;
-    name.textContent = c.name;
-    name.title = c.name;
-    if (!isDurable) {
-      const badge = document.createElement("span");
-      badge.className = "badge badge-hdr";
-      badge.textContent = "Ephemeral";
-      name.append(" ", badge);
-    }
-
-    const stats = document.createElement("div");
-    stats.className = "consumer-stats";
-    const pending = c.num_pending || 0;
-    const pendingEl = document.createElement("span");
-    pendingEl.className = pending > 0 ? "hot" : "";
-    pendingEl.textContent = `Pending ${pending}`;
-    const waiting = document.createElement("span");
-    waiting.textContent = `Waiting ${c.num_waiting || 0}`;
-    const ack = document.createElement("span");
-    ack.textContent = `Ack ${c.num_ack_pending || 0}`;
-    stats.append(pendingEl, waiting, ack);
-
-    const again = c.num_redelivered || 0;
-    if (again > 0) {
-      const el = document.createElement("span");
-      el.className = "hot";
-      el.textContent = `Redelivered ${again}`;
-      el.title = "Delivered more than once and still not acknowledged";
-      stats.append(el);
-    }
-    // Both times are the server's, so a wrong clock here changes nothing
-    const last = c.delivered?.last_active;
-    if (last && c.ts) {
-      const el = document.createElement("span");
-      el.textContent = `Delivered ${utils.formatAge(Math.max(0, new Date(c.ts) - new Date(last)))} ago`;
-      el.title = `Last delivery: ${new Date(last).toLocaleString()}`;
-      stats.append(el);
-    }
-    if (c.paused) {
-      const badge = document.createElement("span");
-      badge.className = "badge badge-hdr";
-      badge.textContent = `Paused, ${utils.formatAge((c.pause_remaining || 0) / 1e6)} left`;
-      name.append(" ", badge);
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "consumer-actions";
-    const edit = document.createElement("button");
-    edit.className = "sm-btn consumer-edit";
-    edit.dataset.consumer = c.name;
-    edit.title = "View / edit config";
-    edit.textContent = "Edit";
-    const del = document.createElement("button");
-    del.className = "sm-btn danger consumer-delete";
-    del.dataset.consumer = c.name;
-    del.title = "Delete consumer";
-    del.textContent = "✕";
-    actions.append(
-      c.paused
-        ? actionButton("Resume", "Start delivering again now", "sm-btn consumer-resume", { consumer: c.name })
-        : actionButton("Pause", "Stop delivering for a while", "sm-btn consumer-pause", { consumer: c.name }),
-      actionButton("Reset", "Deliver messages again from an earlier point", "sm-btn consumer-reset", { consumer: c.name }),
-      edit, del,
-    );
-
-    const right = document.createElement("div");
-    right.className = "consumer-right";
-    right.append(stats, actions);
-
-    row.append(name, right);
-    els.consumerList.append(row);
+  const want = [scale, ...consumers.map((c) => {
+    const row = old.get(c.name) || createConsumerRow(c);
+    old.delete(c.name);
+    updateConsumerRow(row, c, state);
+    return row;
+  })];
+  old.forEach((row) => row.remove());
+  want.forEach((el, i) => {
+    if (els.consumerList.children[i] !== el) els.consumerList.insertBefore(el, els.consumerList.children[i] || null);
   });
+}
+
+function createConsumerScale() {
+  const scale = document.createElement("div");
+  scale.className = "consumer-scale";
+  const end = () => Object.assign(document.createElement("span"), { className: "scale-end" });
+  const legend = document.createElement("span");
+  legend.className = "scale-legend";
+  PROGRESS_PARTS.forEach(([cls, text]) => {
+    const key = document.createElement("span");
+    const swatch = document.createElement("i");
+    swatch.className = cls;
+    key.append(swatch, text);
+    legend.append(key);
+  });
+  scale.append(end(), legend, end());
+  return scale;
+}
+
+function createConsumerRow(c) {
+  const row = document.createElement("div");
+  row.className = "consumer-row";
+  row.dataset.name = c.name;
+
+  const isDurable = !!c.config.durable_name;
+  const name = document.createElement("div");
+  name.className = `consumer-name ${isDurable ? "durable" : "ephemeral"}`;
+  name.textContent = c.name;
+  name.title = c.name;
+  if (!isDurable) {
+    const badge = document.createElement("span");
+    badge.className = "badge badge-hdr";
+    badge.textContent = "Ephemeral";
+    name.append(" ", badge);
+  }
+  const flags = document.createElement("span");
+  flags.className = "consumer-flags";
+  name.append(flags);
+
+  const stats = document.createElement("div");
+  stats.className = "consumer-stats";
+
+  const data = { consumer: c.name };
+  const actions = document.createElement("div");
+  actions.className = "consumer-actions";
+  actions.append(
+    actionButton("", "", "sm-btn consumer-pause", data),
+    actionButton("Reset", "Deliver messages again from an earlier point", "sm-btn consumer-reset", data),
+    actionButton("Edit", "View / edit config", "sm-btn consumer-edit", data),
+    actionButton("✕", "Delete consumer", "sm-btn danger consumer-delete", data),
+  );
+
+  const right = document.createElement("div");
+  right.className = "consumer-right";
+  right.append(stats, actions);
+
+  const strip = document.createElement("div");
+  strip.className = "consumer-strip";
+  strip.setAttribute("role", "img");
+
+  row.append(name, right, strip);
+  return row;
+}
+
+function updateConsumerRow(row, c, state) {
+  const stat = (text, { hot = false, title = "" } = {}) => {
+    const el = document.createElement("span");
+    el.className = hot ? "hot" : "";
+    el.textContent = text;
+    el.title = title;
+    return el;
+  };
+  const pending = c.num_pending || 0;
+  const again = c.num_redelivered || 0;
+  // Both times are the server's, so a wrong clock here changes nothing
+  const last = c.delivered?.last_active;
+  row.querySelector(".consumer-stats").replaceChildren(
+    stat(`Pending ${pending.toLocaleString()}`, { hot: pending > 0 }),
+    stat(`Waiting ${c.num_waiting || 0}`),
+    stat(`Ack ${(c.num_ack_pending || 0).toLocaleString()}`),
+    ...(again ? [stat(`Redelivered ${again.toLocaleString()}`, {
+      hot: true, title: "Delivered more than once and still not acknowledged",
+    })] : []),
+    ...(last && c.ts ? [stat(`Delivered ${utils.formatAge(Math.max(0, new Date(c.ts) - new Date(last)))} ago`, {
+      title: `Last delivery: ${new Date(last).toLocaleString()}`,
+    })] : []),
+  );
+
+  const flag = (text, cls, title = "") => {
+    const el = document.createElement("span");
+    el.className = `badge ${cls}`;
+    el.textContent = text;
+    el.title = title;
+    return el;
+  };
+  const flags = [];
+  if (c.paused) flags.push(flag(`Paused, ${utils.formatAge((c.pause_remaining || 0) / 1e6)} left`, "badge-hdr"));
+  if (utils.consumerStalled(c)) {
+    flags.push(flag("Stalled", "badge-err",
+      `${c.num_ack_pending.toLocaleString()} messages are waiting for an ack, which is this consumer's limit. ` +
+        "Nothing new is delivered until some are acknowledged."));
+  }
+  row.querySelector(".consumer-flags").replaceChildren(...flags.flatMap((f) => [" ", f]));
+
+  const pause = row.querySelector(".consumer-pause, .consumer-resume");
+  pause.className = `sm-btn consumer-${c.paused ? "resume" : "pause"}`;
+  pause.textContent = c.paused ? "Resume" : "Pause";
+  pause.title = c.paused ? "Start delivering again now" : "Stop delivering for a while";
+
+  updateConsumerStrip(row.querySelector(".consumer-strip"), c, state);
+}
+
+function updateConsumerStrip(strip, c, state) {
+  const p = utils.consumerProgress(c, state);
+  strip.hidden = !p;
+  if (!p) return;
+
+  const sizes = [p.acked - p.first + 1, p.position - p.acked, p.last - p.position];
+  strip.replaceChildren(...PROGRESS_PARTS.flatMap(([cls], i) => {
+    if (sizes[i] <= 0) return [];
+    const part = document.createElement("i");
+    part.className = cls;
+    part.style.flexGrow = sizes[i];
+    return [part];
+  }));
+
+  const at = (seq) => (seq < p.first ? "nothing yet" : `up to #${seq.toLocaleString()}`);
+  const text = [
+    c.config.ack_policy === "none" ? "Does not acknowledge" : `Acknowledged: ${at(p.acked)}`,
+    `Delivered: ${at(p.position)}`,
+    // Acks can come out of order, so the amber stretch may hold more than this
+    ...(c.num_ack_pending ? [`Waiting for an ack: ${c.num_ack_pending.toLocaleString()}, the oldest after #${p.acked.toLocaleString()}`] : []),
+    c.num_pending ? `Still to deliver: ${c.num_pending.toLocaleString()}` : "Caught up: nothing left to deliver",
+  ].join("\n");
+  strip.title = text;
+  strip.setAttribute("aria-label", text.replaceAll("\n", ". "));
 }
 
 /**

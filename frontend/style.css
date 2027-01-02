@@ -1228,6 +1228,28 @@ button.disclosure.sm {
   font-family: var(--mono); font-size: 0.72rem; color: var(--muted);
   white-space: nowrap; display: flex; flex-wrap: wrap; gap: 2px var(--s2);
 }
+/* How far each consumer has got. Blue and amber, not the green used for "ok"
+   elsewhere: next to amber, green is the pair colour-blind readers lose. */
+.consumer-strip { flex: 1 0 100%; display: flex; gap: 2px; height: 8px; }
+.consumer-strip i { flex: 0 1 0; min-width: 3px; } /* a few among millions still show */
+.consumer-strip i:last-child { border-radius: 0 4px 4px 0; }
+.consumer-strip i, .scale-legend i { background: #57606a; }
+.consumer-strip i.acked, .scale-legend i.acked { background: #388bfd; }
+.consumer-strip i.in-flight, .scale-legend i.in-flight { background: #bb8009; }
+@media (forced-colors: active) {
+  .consumer-strip i, .scale-legend i { forced-color-adjust: none; }
+}
+.consumer-scale {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; justify-content: space-between; align-items: center; gap: var(--s2);
+  padding: 5px 10px; background: var(--panel-2);
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 0.7rem; color: var(--muted);
+}
+.scale-end { font-family: var(--mono); white-space: nowrap; }
+.scale-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px var(--s3); }
+.scale-legend i { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 5px; }
+
 .consumer-stats .hot { color: var(--warn); }
 .consumer-actions { display: flex; gap: var(--s1); flex-shrink: 0; }
 .consumer-right { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }

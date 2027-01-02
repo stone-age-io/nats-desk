@@ -888,6 +888,26 @@ a `Nats-Msg-Id` sent again makes the stream drop the message as a duplicate.
 count.** Hidden without the count would read as missing. A row shows its size as
 well as its name, so `filterList` matches `data-filter` when a row has one.
 
+**A consumer's strip is placed by its counts, not only its sequences.** Every
+strip runs from the stream's first message to its last, so they compare down
+the list. `consumerProgress` in `utils.js` has the rules. Details:
+
+- A consumer that filters by subject stays at the last message it matched.
+  Drawn from its sequence alone, one with nothing left to read looked 100
+  messages behind (seen on a live server). So no pending messages means it is
+  at the end, and none unacknowledged means it has acknowledged up to there.
+- The amber stretch runs from the oldest unacknowledged message to the last
+  delivered. Acks can come out of order, so some inside it may be acknowledged
+  already; the tooltip and the row give the real count.
+- "Stalled" means it has messages to deliver and is at `max_ack_pending`. It
+  looks the same as a consumer nobody is reading from, and the fix is
+  different.
+- The colours are blue and amber rather than the UI's green and amber, which
+  colour-blind readers cannot tell apart.
+- The list refreshes every 3 seconds, only while it is on screen and the window
+  visible, and waits ten times as long as the last answer took. Rows are
+  updated in place, because replacing one under the pointer loses the click.
+
 **Our stream consumers expire after 10 seconds unused, not the library's 5
 minutes.** Every load and tail makes one, and they filled the Consumers tab.
 A tail always has a pull waiting on the server, which counts as use, so a
