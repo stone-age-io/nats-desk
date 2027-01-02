@@ -149,9 +149,10 @@ saved settings stay on the old one. Pick a port once.
   the common settings (`7d`, `10GB`), and its JSON view has all of them
 - **Consumers:** the same form and JSON views to create and edit, with
   pending/waiting/ack counts, redeliveries and the time of the last delivery
-- **Problem messages:** what consumers gave up on or rejected, why, and what was in
+- **Failed messages:** what consumers gave up on or rejected, why, and what was in
   it, with a button to send it again. Shows failures since you connected, and earlier
-  ones when a stream captures the server's reports; the tab can set that stream up
+  ones when a stream records the server's reports; the tab can set that stream up. It
+  also names the consumers with no delivery limit, whose failures are never reported
 - **Subject tree:** how many messages a stream holds on each subject and under each
   branch, with a jump to those messages or a purge of just that branch
 - **Progress strips:** how far each consumer has got through the stream, what it

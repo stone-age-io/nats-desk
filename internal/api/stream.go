@@ -26,6 +26,7 @@ func (a *API) registerStreams(route func(string, http.HandlerFunc)) {
 	route("DELETE /api/streams/{name}/messages/{seq}", a.deleteStreamMsg)
 	route("POST /api/streams/{name}/messages/{seq}/resend", a.resendStreamMsg)
 	route("GET /api/problems", a.problems)
+	route("GET /api/problems/endless", a.endlessConsumers)
 	route("POST /api/streams/{name}/tail", a.startTail)
 
 	// By ID, because every window can have a tail of its own, and two of them

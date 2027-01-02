@@ -24,6 +24,11 @@ func (a *API) problems(w http.ResponseWriter, r *http.Request) {
 	answer(w, out, err)
 }
 
+func (a *API) endlessConsumers(w http.ResponseWriter, r *http.Request) {
+	out, err := a.mgr.EndlessConsumers(r.Context())
+	answer(w, out, err)
+}
+
 // streamMsg answers null for a message the stream no longer has. That is an
 // ordinary thing to find, not a failure.
 func (a *API) streamMsg(w http.ResponseWriter, r *http.Request) {

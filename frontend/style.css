@@ -667,6 +667,14 @@ body[data-conn="reconnecting"] #statusText { color: var(--warn); }
 .svc-census .bad { color: var(--danger); }
 
 .svc-census .sm-btn { margin: var(--s2) 0; }
+.prob-endless { padding-bottom: var(--s2); max-height: 40%; overflow-y: auto; flex-shrink: 0; }
+.prob-endless summary { cursor: pointer; }
+.prob-endless-row {
+  display: block; width: 100%; padding: 3px 0; border: 0; background: none; text-align: left;
+  font-family: var(--mono); font-size: 0.72rem; font-weight: 400; color: var(--text);
+  white-space: normal; overflow-wrap: anywhere;
+}
+.prob-endless-row:hover { color: var(--accent); }
 
 .panes-problems {
   grid-template-columns:

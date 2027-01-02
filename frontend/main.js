@@ -3371,9 +3371,10 @@ function handleStreamCreate() {
   openStreamCreate();
 }
 
-function openStreamCreate(preset = {}, onCreated = loadStreamsWrapper) {
+function openStreamCreate(preset = {}, onCreated = loadStreamsWrapper, hint = "") {
   dlg.jsonDialog({
     title: "Create stream",
+    hint,
     saveLabel: "Create",
     fields: STREAM_FIELDS,
     // No duplicate_window: the server's default shrinks to fit a short
@@ -4027,7 +4028,7 @@ els.streamMsgFilter.addEventListener("input", () =>
 );
 
 // ============================================================================
-// PROBLEM MESSAGES
+// FAILED MESSAGES
 // ============================================================================
 
 // The failures on screen. `seen` is the connection's running count, and
@@ -4057,6 +4058,8 @@ function resetProblems() {
   Object.assign(problems, { data: null, all: [], group: "", selected: null, msg: null, seen: 0, looked: 0 });
   problems.sent.clear();
   els.probSources.replaceChildren();
+  els.probEndless.hidden = true;
+  els.probEndless.open = false;
   els.probGroups.replaceChildren();
   els.probListLabel.textContent = "All consumers";
   ui.setEmpty(els.probList, "Not connected");
@@ -4089,6 +4092,7 @@ async function loadProblems({ liveOnly = false } = {}) {
   // A live look must not overtake a full one that is still out
   const load = liveOnly ? probLoadSeq : ++probLoadSeq;
   if (!problems.data) ui.setEmpty(els.probList, "Loading…");
+  if (!liveOnly) loadEndless(load);
   try {
     const data = await nats.getProblems(liveOnly);
     if (load !== probLoadSeq) return;
@@ -4109,6 +4113,19 @@ async function loadProblems({ liveOnly = false } = {}) {
     console.error("Problems error:", e);
     if (!problems.data) ui.setEmpty(els.probList, e.message, true);
     ui.showToast(e.message, "error");
+  }
+}
+
+/** Apart from the failures, because it has to ask about every stream. */
+async function loadEndless(load) {
+  try {
+    const list = await nats.getEndlessConsumers();
+    if (load === probLoadSeq) prob.renderEndless(els.probEndless, list, openConsumers);
+  } catch (e) {
+    if (load !== probLoadSeq) return;
+    console.error("Delivery limit check error:", e);
+    els.probEndless.textContent = `Could not check for consumers with no delivery limit: ${e.message}`;
+    els.probEndless.hidden = false;
   }
 }
 
@@ -4141,7 +4158,9 @@ function keepProblems(subjects) {
     subjects,
     max_age: 30 * 24 * 3600 * 1e9,
     max_bytes: 64 * 1024 * 1024,
-  }, loadProblems);
+  }, loadProblems,
+    "This records which messages failed, not what was in them. A message can be read only while its own stream still has it." +
+      (nats.getServerInfo()?.cluster ? " This server is in a cluster: with 1 replica, the record is unavailable while the server holding it is down. 3 replicas avoid that." : ""));
 }
 
 async function showProblem(p) {
@@ -4215,19 +4234,17 @@ async function handleProblemResend() {
   }
 }
 
-async function showProblemConsumer() {
-  const p = problems.selected;
-  if (!p) return;
+async function openConsumers(stream) {
   ui.switchTab("stream");
   storage.setLastTab("stream");
   ui.switchSubTab("stream", "consumers");
   await loadStreamsWrapper();
-  await selectStreamWrapper(p.stream);
+  await selectStreamWrapper(stream);
 }
 
 els.btnProbRefresh.addEventListener("click", () => loadProblems());
 els.btnProbResend.addEventListener("click", handleProblemResend);
-els.btnProbConsumer.addEventListener("click", showProblemConsumer);
+els.btnProbConsumer.addEventListener("click", () => problems.selected && openConsumers(problems.selected.stream));
 els.probMessage.addEventListener("click", (e) => {
   if (e.target.closest(".to-composer")) loadIntoComposer(ui.messageFor(e.target));
 });

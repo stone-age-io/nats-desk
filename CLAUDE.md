@@ -906,7 +906,8 @@ model, which touches no DOM, and the drawing. Details:
 - It covers streams only. Live traffic would have to be counted in the backend,
   because the page does not get every message.
 
-**The Problems tab lists what consumers gave up on, from two places.** The
+**The Failed messages tab lists what consumers gave up on, from two places.**
+(The code calls them problems.) The
 server publishes an advisory when a message runs out of deliveries or is
 terminated, and keeps neither. So the backend listens from the moment it
 connects (`problemLog`, the newest 500), and reads any stream that captures
@@ -919,8 +920,8 @@ two. Details:
 - Only a running count is pushed, and only the latest one (`ProblemsSeen`). A
   consumer that fails everything reports as fast as it reads. The page asks for
   the list, once a second at most.
-- The server refuses two streams that capture the same advisory. So "Keep
-  them…" asks only for the kinds nothing captures, and a stream that takes some
+- The server refuses two streams that capture the same advisory. So "Record
+  failures…" asks only for the kinds nothing captures, and a stream that takes some
   consumers' only is called partial. It opens the create dialog and makes
   nothing by itself.
 - The advisory holds a sequence number, not the message. A message stored
@@ -931,8 +932,16 @@ two. Details:
   binary payload. It leaves out every `Nats-` header: with `Nats-Msg-Id` the
   stream would drop the copy as a duplicate. The dialog says that every consumer
   of the subject gets it, not only the one that failed.
-- We do not copy failed messages into a dead-letter stream. That needs
-  something that is always running, and this app is not.
+- A leaf node's failures do reach clients of the hub, with the leaf's domain on
+  them. That is why the domain is checked.
+- A consumer with no delivery limit, which is the default, never gives up, so its
+  failures are never reported. `EndlessConsumers` names them, or an empty list
+  would read as nothing failing. It asks about every stream, so it is a request
+  of its own and runs only on a full load.
+- It is a record of failures and not a dead-letter queue, and must not be worded
+  as one: the stream holds reports, and the message is gone when its own stream
+  drops it. Copying messages needs something that is always running, and this
+  app is not. Automatic retries and bulk resend are left out for the same reason.
 
 **A consumer's strip is placed by its counts, not only its sequences.** Every
 strip runs from the stream's first message to its last, so they compare down
@@ -1268,7 +1277,7 @@ Coverage is currently thin and concentrated on the logic that is easy to get
 silently wrong: the subject filter rules, the KV operation mapping, KV write conflicts,
 purging only what was selected, what a publish that was not confirmed says,
 where a consumer reset lands, key changes never being dropped on the way to the browser, which failures count as
-problems and finding the newest stored ones, sending a message again, one window's
+problems and whose stream they name, which consumers never give up and finding the newest stored ones, sending a message again, one window's
 bucket never redirecting another's writes or ending its watch, the same for
 stream tails, a message fetch not waiting for messages that do not exist, our
 stream consumers not outliving their use,

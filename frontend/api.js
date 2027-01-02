@@ -848,6 +848,11 @@ export async function resendStreamMessage(name, seq) {
   return await post(`${streamPath(name)}/messages/${seq}/resend`, {});
 }
 
+/** Consumers with no delivery limit: [{ stream, consumer, retrying }]. */
+export async function getEndlessConsumers() {
+  return await get("/api/problems/endless");
+}
+
 /** Messages consumers gave up on. `liveOnly` leaves out those that streams captured. */
 export async function getProblems(liveOnly = false) {
   return await get(`/api/problems${liveOnly ? "?live=1" : ""}`);

@@ -20,8 +20,8 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json"/>
-  <script type="module" crossorigin src="/assets/index-Dkr1N-lj.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-DUvgChxi.css">
+  <script type="module" crossorigin src="/assets/index-DaA1_Z6l.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-2CEElN6a.css">
 </head>
 <body data-conn="disconnected">
 
@@ -218,7 +218,7 @@
     <button class="tab" data-tab="kv" role="tab" aria-selected="false" aria-controls="panel-kv">KV Store</button>
     <button class="tab" data-tab="obj" role="tab" aria-selected="false" aria-controls="panel-obj">Objects</button>
     <button class="tab" data-tab="stream" role="tab" aria-selected="false" aria-controls="panel-stream">Streams</button>
-    <button class="tab" data-tab="problems" role="tab" aria-selected="false" aria-controls="panel-problems">Problems <span id="probBadge" class="tab-badge" hidden></span></button>
+    <button class="tab" data-tab="problems" role="tab" aria-selected="false" aria-controls="panel-problems">Failed messages <span id="probBadge" class="tab-badge" hidden></span></button>
     <button class="tab" data-tab="services" role="tab" aria-selected="false" aria-controls="panel-services">Services</button>
     <button class="tab" data-tab="monitor" role="tab" aria-selected="false" aria-controls="panel-monitor">Monitor</button>
   </nav>
@@ -645,12 +645,13 @@
 
         <div class="pane pane-list">
           <div class="pane-head">
-            <h3>Problem messages</h3>
+            <h3>Failed messages</h3>
             <div class="pane-actions">
               <button id="btnProbRefresh" class="sm-btn" title="Look again, in the streams too" data-requires-conn>&#10227;</button>
             </div>
           </div>
           <div id="probSources" class="svc-census"></div>
+          <details id="probEndless" class="svc-census prob-endless" hidden></details>
           <div id="probGroups" class="list-scroll"></div>
         </div>
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -230,5 +231,104 @@ func TestProblemsSaysWhenItMayNotListen(t *testing.T) {
 	// No JetStream on this server either
 	if got, err := m.Problems(context.Background(), false); err != nil || got.StoreErr == "" {
 		t.Errorf("without JetStream: %+v, %v", got, err)
+	}
+}
+
+// A leaf node's server reports its failures to the hub's clients as well. The
+// domain is all that says the sequence number belongs to another stream "s".
+func TestAProblemNamesItsDomain(t *testing.T) {
+	start := func(o *server.Options) *server.Server {
+		t.Helper()
+		o.Host, o.Port, o.NoLog, o.NoSigs, o.JetStream, o.StoreDir = "127.0.0.1", -1, true, true, true, t.TempDir()
+		s, err := server.NewServer(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go s.Start()
+		if !s.ReadyForConnections(5 * time.Second) {
+			t.Fatal("nats-server did not start")
+		}
+		t.Cleanup(s.Shutdown)
+		return s
+	}
+	hubOpts := &server.Options{ServerName: "hub", JetStreamDomain: "hub"}
+	hubOpts.LeafNode.Host, hubOpts.LeafNode.Port = "127.0.0.1", -1
+	hub := start(hubOpts)
+	remote := &url.URL{Scheme: "nats-leaf", Host: fmt.Sprintf("127.0.0.1:%d", hubOpts.LeafNode.Port)}
+	leafOpts := &server.Options{ServerName: "leaf", JetStreamDomain: "leaf"}
+	leafOpts.LeafNode.Remotes = []*server.RemoteLeafOpts{{URLs: []*url.URL{remote}}}
+	leaf := start(leafOpts)
+	eventually(t, "the leaf connection", func() bool { return hub.NumLeafNodes() == 1 })
+
+	connect := func(s *server.Server) *Manager {
+		m := New(nopSink{})
+		if err := m.ConnectWith(s.ClientURL(), nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(m.Disconnect)
+		return m
+	}
+	onHub, onLeaf := connect(hub), connect(leaf)
+	ctx := context.Background()
+	if err := onLeaf.CreateStream(ctx, jetstream.StreamConfig{Name: "s", Subjects: []string{"s.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	failTwo(t, onLeaf)
+	for _, c := range []struct {
+		m   *Manager
+		own string
+	}{{onLeaf, "leaf"}, {onHub, "hub"}} {
+		var got *Problems
+		eventually(t, c.own+" hearing of both", func() bool {
+			var err error
+			got, err = c.m.Problems(ctx, false)
+			return err == nil && got.Seen == 2
+		})
+		if got.Domain != c.own || got.Live[0].Domain != "leaf" {
+			t.Errorf("connected to %s: domain %q, failure in %q", c.own, got.Domain, got.Live[0].Domain)
+		}
+	}
+}
+
+func TestEndlessConsumers(t *testing.T) {
+	m := streamManager(t, "a", "b")
+	ctx := context.Background()
+	j, err := m.js()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		stream string
+		cfg    jetstream.ConsumerConfig
+	}{
+		{"a", jetstream.ConsumerConfig{Durable: "quiet", AckPolicy: jetstream.AckExplicitPolicy}},
+		{"a", jetstream.ConsumerConfig{Durable: "limited", AckPolicy: jetstream.AckExplicitPolicy, MaxDeliver: 5}},
+		{"a", jetstream.ConsumerConfig{Durable: "noack", AckPolicy: jetstream.AckNonePolicy}},
+		{"b", jetstream.ConsumerConfig{Durable: "looping", AckPolicy: jetstream.AckExplicitPolicy}},
+	} {
+		if _, err := j.CreateConsumer(ctx, c.stream, c.cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(t, m, "b.x")
+	looping, err := j.Consumer(ctx, "b", "looping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := looping.Consume(func(msg jetstream.Msg) { msg.NakWithDelay(50 * time.Millisecond) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cc.Stop)
+
+	var got []Endless
+	eventually(t, "the retry", func() bool {
+		if got, err = m.EndlessConsumers(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return len(got) > 0 && got[0].Retrying > 0
+	})
+	if len(got) != 2 || got[0].Consumer != "looping" || got[0].Retrying != 1 || got[1].Consumer != "quiet" {
+		t.Errorf("%+v", got)
 	}
 }

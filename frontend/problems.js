@@ -1,5 +1,5 @@
 // ============================================================================
-// PROBLEM MESSAGES
+// FAILED MESSAGES
 // ============================================================================
 // Messages a consumer gave up on. The first half is the model and touches no
 // DOM, so it can be loaded and checked in Node.
@@ -8,12 +8,12 @@
 export const KINDS = {
   max_deliver: {
     label: "Out of deliveries",
-    about: "messages that ran out of deliveries",
+    about: "running out of deliveries",
     subject: "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.>",
   },
   terminated: {
     label: "Rejected",
-    about: "messages a consumer rejected",
+    about: "being rejected",
     subject: "$JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.>",
   },
 };
@@ -90,11 +90,34 @@ export function renderSources(box, data, onKeep) {
   }
   const lost = uncaptured(data.stores);
   if (!lost.length) return;
-  line(`No stream keeps ${lost.map((k) => KINDS[k].about).join(" or ")}, so earlier ones cannot be shown.`);
-  const keep = el("button", "sm-btn", "Keep them…");
-  keep.title = "Create a stream that stores these reports";
+  line(`No stream records messages ${lost.map((k) => KINDS[k].about).join(" or ")}, so earlier ones cannot be shown.`);
+  const keep = el("button", "sm-btn", "Record failures…");
+  keep.title = "Create a stream that stores the server's reports of them";
   keep.addEventListener("click", () => onKeep(lost.map((k) => KINDS[k].subject)));
   box.append(keep);
+}
+
+/**
+ * The consumers whose failures can never be in the list. Not being told of
+ * them, the reader would take an empty list to mean that nothing is failing.
+ */
+export function renderEndless(box, list, onPick) {
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const retrying = list.filter((c) => c.retrying).length;
+  const head = el("summary", retrying ? "bad" : "",
+    `${plural(list.length, "consumer")} with no delivery limit` + (retrying ? `, ${retrying} retrying now` : ""));
+  box.replaceChildren(
+    head,
+    el("div", "", "A message they keep failing is delivered for ever and never listed here. Set Max deliveries to change that."),
+    ...list.map((c) => {
+      const b = el("button", "prob-endless-row", `${c.stream} › ${c.consumer}`);
+      b.title = "Open in Streams";
+      if (c.retrying) b.append(" ", el("span", "bad", `${c.retrying.toLocaleString()} retrying`));
+      b.addEventListener("click", () => onPick(c.stream));
+      return b;
+    }),
+  );
 }
 
 export function renderGroups(box, groups, total, current, onPick) {

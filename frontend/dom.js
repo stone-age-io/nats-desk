@@ -255,6 +255,7 @@ export const els = {
   probBadge: $("probBadge"),
   btnProbRefresh: $("btnProbRefresh"),
   probSources: $("probSources"),
+  probEndless: $("probEndless"),
   probGroups: $("probGroups"),
   probListLabel: $("probListLabel"),
   probList: $("probList"),

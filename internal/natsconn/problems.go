@@ -347,3 +347,52 @@ func (m *Manager) ResendMsg(ctx context.Context, name string, seq uint64) (*Rese
 	out.Stream, out.Seq = ack.Stream, ack.Sequence
 	return out, nil
 }
+
+// Endless is a consumer with no delivery limit. A message it keeps failing is
+// delivered for ever and never reported, so it is never among the Problems.
+type Endless struct {
+	Stream   string `json:"stream"`
+	Consumer string `json:"consumer"`
+	Retrying int    `json:"retrying"` // delivered more than once, still not acknowledged
+}
+
+// EndlessConsumers finds them, those that are retrying something first. No
+// limit is the server's default, so there can be many. One that does not
+// acknowledge is left out, because nothing is delivered to it twice.
+func (m *Manager) EndlessConsumers(ctx context.Context) ([]Endless, error) {
+	j, err := m.js()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, problemsTimeout)
+	defer cancel()
+
+	out := []Endless{}
+	streams := j.ListStreams(ctx)
+	for info := range streams.Info() {
+		if info.State.Consumers == 0 {
+			continue
+		}
+		s, err := j.Stream(ctx, info.Config.Name)
+		if errors.Is(err, jetstream.ErrStreamNotFound) {
+			continue // deleted meanwhile
+		}
+		if err != nil {
+			return nil, streamErr(info.Config.Name, err)
+		}
+		consumers := s.ListConsumers(ctx)
+		for c := range consumers.Info() {
+			if c.Config.MaxDeliver <= 0 && c.Config.AckPolicy != jetstream.AckNonePolicy {
+				out = append(out, Endless{Stream: c.Stream, Consumer: c.Name, Retrying: c.NumRedelivered})
+			}
+		}
+		if err := consumers.Err(); err != nil {
+			return nil, streamErr(info.Config.Name, err)
+		}
+	}
+	if err := streams.Err(); err != nil {
+		return nil, fmt.Errorf("could not list the streams: %w", err)
+	}
+	slices.SortStableFunc(out, func(a, b Endless) int { return b.Retrying - a.Retrying })
+	return out, nil
+}
