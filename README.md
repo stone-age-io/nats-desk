@@ -185,8 +185,9 @@ nothing to configure.
 Three sources, each configured on its own, because they are not
 interchangeable:
 
-- **Your own account**, over the connection the app already has. Nothing to
-  configure: the server imports these endpoints into every account.
+- **Your own account**, over the connection the app already has: JetStream usage
+  against its limits, what your login may publish and subscribe to, and who is
+  connected. Nothing to configure.
 - **The `$SYS` account**, as a second connection - point it at a NATS CLI
   context and nothing is stored, or give it a URL with a `.creds` file or a
   username and password. The only source that reaches a whole cluster in one

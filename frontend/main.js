@@ -20,6 +20,7 @@ import {
 import * as topology from "./topology.js";
 import { buildTree, renderTree, treeRows } from "./subjecttree.js";
 import * as prob from "./problems.js";
+import { renderAccount } from "./account.js";
 import { initPaneSplitters } from "./splitters.js";
 
 // ============================================================================
@@ -2109,10 +2110,11 @@ async function handleMonAccountLoad() {
   }
 
   const seq = ++appState.monitorAccountSeq;
-  ui.setEmpty(els.monAccount, "Asking\u2026");
+  // What is there stays while it asks again
+  if (!els.monAccount.querySelector(".acct")) ui.setEmpty(els.monAccount, "Asking\u2026");
   try {
     const view = await nats.getMonitorAccount();
-    if (seq === appState.monitorAccountSeq) ui.renderJsonInto(els.monAccount, view);
+    if (seq === appState.monitorAccountSeq) renderAccount(els.monAccount, view, ui.renderJsonInto);
   } catch (err) {
     if (seq === appState.monitorAccountSeq) ui.setEmpty(els.monAccount, err.message, true);
   }

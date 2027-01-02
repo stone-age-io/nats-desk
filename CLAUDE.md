@@ -96,6 +96,7 @@ nats-desk/
 │   ├── main.js ui.js dom.js dialogs.js splitters.js utils.js storage.js
 │   ├── subjecttree.js          # dotted names with counts, as a tree
 │   ├── problems.js             # messages a consumer gave up on
+│   ├── account.js              # JetStream limits, permissions, the account's connections
 │   ├── configform.js           # the form half of the stream, consumer and bucket dialogs
 │   ├── index.html style.css
 │   └── public/                 # manifest.json, icons, sw.js, offline.html
@@ -663,6 +664,20 @@ cannot be produced on a local rig, because routes gossip. Choices to keep:
   nothing was asked again after a reconnect. Leafz answers are keyed by the
   server ID they carry, not by grid row; on a fresh connect they can land
   before the grid does.
+
+**The Account view needs no setup, and says what runs out.** It asks the data
+connection for `$JS.API.INFO`, `$SYS.REQ.USER.INFO`, and the account's own STATZ
+and CONNZ, all at once, and each part fails by itself. `frontend/account.js` has
+the model and the drawing. Details:
+
+- Used and reserved are drawn apart, because the server checks each against the
+  whole limit. A stream with a maximum size reserves all of it when it is made,
+  so an empty account can refuse a new stream.
+- A byte limit of 0 means none is allowed, and a negative one means no limit. For
+  streams and consumers both mean no limit.
+- An account can have a limit per replica count (`tiers`). The totals beside them
+  then carry no limits, so each tier is drawn and the totals are not.
+- The reserved part is striped, so it does not depend on telling two blues apart.
 
 **An event row says who and why.** The backend always sent the whole event
 body; the row showed only the kind and the server. It now picks account, user,
@@ -1290,7 +1305,7 @@ field, object uploads and downloads (abandoned, slow, corrupt, never served as a
 request scatter-gather, dropping a replaced connection's status reports, the
 batching/drop accounting, the context editor's round-trip fidelity, creating
 a context (where its creds land, never overwriting, cleaning up), the
-monitoring rate arithmetic, folding STATSZ route pools into one link per peer
+monitoring rate arithmetic, what an ordinary user is told about its account, folding STATSZ route pools into one link per peer
 (and their rates across a reset), which server a `:8222` answer came from, the
 `natsdesk://` argument parsing, the token
 file's accept/reject rules, and the idle countdown quit-on-close relies on -
